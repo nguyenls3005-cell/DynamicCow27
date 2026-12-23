@@ -38,8 +38,6 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - sections
-
     private var versionSection: some View {
         Section("General") {
             HStack {

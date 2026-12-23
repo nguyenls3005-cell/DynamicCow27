@@ -12,7 +12,7 @@ on:
 jobs:
   build:
     name: Build unsigned IPA
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
@@ -22,7 +22,6 @@ jobs:
       - name: Show environment
         run: |
           sw_vers
-          uname -a
           xcodebuild -version
 
       - name: Select Xcode
@@ -30,71 +29,39 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Verify Xcode after selection
-        run: xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Locate Xcode project or workspace
-        id: locate
+      - name: Sanity — required files present
         run: |
-          if [ -d "Splork.xcworkspace" ]; then
-            echo "container=Splork.xcworkspace" >> "$GITHUB_OUTPUT"
-            echo "type=workspace" >> "$GITHUB_OUTPUT"
-            echo "Found workspace: Splork.xcworkspace"
-          elif [ -d "Splork.xcodeproj" ]; then
-            echo "container=Splork.xcodeproj" >> "$GITHUB_OUTPUT"
-            echo "type=project" >> "$GITHUB_OUTPUT"
-            echo "Found project: Splork.xcodeproj"
-          else
-            echo "::error::No Splork.xcodeproj or Splork.xcworkspace in repo root."
-            ls -la
-            exit 1
-          fi
-
-      - name: List schemes
-        id: schemes
-        run: |
-          xcodebuild -list -${{ steps.locate.outputs.type }} \
-            ${{ steps.locate.outputs.container }} 2>&1 | tee schemes.log
-
-      - name: Resolve scheme name
-        id: resolve
-        run: |
-          # Prefer "Splork" if it exists. Otherwise take the first scheme listed.
-          if xcodebuild -list -${{ steps.locate.outputs.type }} \
-              ${{ steps.locate.outputs.container }} 2>/dev/null \
-              | awk '/Schemes:/{f=1;next} f&&/^[[:space:]]+[^[:space:]]/{print $1}' \
-              | grep -qx "Splork"; then
-            echo "scheme=Splork" >> "$GITHUB_OUTPUT"
-          else
-            SCHEME=$(xcodebuild -list -${{ steps.locate.outputs.type }} \
-              ${{ steps.locate.outputs.container }} 2>/dev/null \
-              | awk '/Schemes:/{f=1;next} f&&/^[[:space:]]+[^[:space:]]/{print $1;exit}')
-            if [ -z "$SCHEME" ]; then
-              echo "::error::No scheme found in project."
-              cat schemes.log
-              exit 1
-            fi
-            echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
-          fi
-          echo "Using scheme: $(cat $GITHUB_OUTPUT | grep scheme= | cut -d= -f2)"
-
-      - name: Sanity — bridging header and entitlements exist
-        run: |
+          test -f project.yml              || { echo "::error::project.yml missing"; exit 1; }
           test -f Splork-Bridging-Header.h || { echo "::error::Splork-Bridging-Header.h missing"; exit 1; }
           test -f Splork.entitlements      || { echo "::error::Splork.entitlements missing"; exit 1; }
-          test -f Info.plist               || { echo "::error::Info.plist missing"; exit 1; }
+          test -f SplorkApp.swift          || { echo "::error::SplorkApp.swift missing"; exit 1; }
+          test -f ContentView.swift        || { echo "::error::ContentView.swift missing"; exit 1; }
+          test -f SettingsView.swift       || { echo "::error::SettingsView.swift missing"; exit 1; }
+          test -f AppearanceCellView.swift || { echo "::error::AppearanceCellView.swift missing"; exit 1; }
+          test -f DynamicIslandManager.swift || { echo "::error::DynamicIslandManager.swift missing"; exit 1; }
+          test -f SandboxManager.swift     || { echo "::error::SandboxManager.swift missing"; exit 1; }
+          test -f Console.swift            || { echo "::error::Console.swift missing"; exit 1; }
+          test -f Hotd0gShim.m             || { echo "::error::Hotd0gShim.m missing"; exit 1; }
+          test -f worse_query.m            || { echo "::error::worse_query.m missing"; exit 1; }
+          test -f pathleak.m               || { echo "::error::pathleak.m missing"; exit 1; }
+          test -f DynamicCow/helpers.m     || { echo "::error::DynamicCow/helpers.m missing"; exit 1; }
           echo "All required files present."
 
+      - name: Generate Xcode project
+        run: |
+          xcodegen --version
+          xcodegen generate --spec project.yml
+          ls -la Splork.xcodeproj
+
       - name: Build (unsigned)
-        env:
-          SCHEME: ${{ steps.resolve.outputs.scheme }}
-          CONTAINER: ${{ steps.locate.outputs.container }}
-          CONTAINER_TYPE: ${{ steps.locate.outputs.type }}
         run: |
           set -o pipefail
           xcodebuild \
-            -"$CONTAINER_TYPE" "$CONTAINER" \
-            -scheme "$SCHEME" \
+            -project Splork.xcodeproj \
+            -scheme Splork \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -113,13 +80,12 @@ jobs:
             -maxdepth 1 -name "*.app" -type d | head -n 1)
           if [ -z "$APP_PATH" ]; then
             echo "::error::No .app found under Release-iphoneos."
-            echo "--- build products ---"
             find build/Build/Products -maxdepth 3 2>/dev/null || true
             exit 1
           fi
           APP_NAME=$(basename "$APP_PATH" .app)
-          echo "path=$APP_PATH"     >> "$GITHUB_OUTPUT"
-          echo "name=$APP_NAME"     >> "$GITHUB_OUTPUT"
+          echo "path=$APP_PATH" >> "$GITHUB_OUTPUT"
+          echo "name=$APP_NAME" >> "$GITHUB_OUTPUT"
           echo "Built: $APP_PATH"
 
       - name: Package unsigned IPA
@@ -133,7 +99,6 @@ jobs:
           zip -r -q "${APP_NAME}.ipa" Payload/
           rm -rf Payload
           ls -lh "${APP_NAME}.ipa"
-          echo "IPA: ${APP_NAME}.ipa"
 
       - name: Emit signing note
         env:
@@ -146,31 +111,22 @@ jobs:
             echo ""
             echo "Entitlements expected at signing time:"
             echo "  com.apple.security.application-groups"
-            echo "    → <your-app-group>   (default: group.cc.forcequit.splork)"
+            echo "    → group.cc.forcequit.splork (or your own)"
             echo ""
-            echo "If you sign with a different App Group ID, edit two places"
-            echo "in the source before building:"
-            echo "  1. Splork.entitlements      → com.apple.security.application-groups"
-            echo "  2. Splork/SandboxManager.swift → static let appGroup"
+            echo "If signing with a different group, edit TWO places:"
+            echo "  1. Splork.entitlements     → com.apple.security.application-groups"
+            echo "  2. SandboxManager.swift    → static let appGroup"
             echo ""
-            echo "Signing tools that re-inject entitlements:"
-            echo "  • Sideloadly   — set 'Entitlements' to Splork.entitlements.template"
-            echo "  • AltStore     — uses provisioning profile's capabilities"
-            echo "  • TrollStore   — sign with ldid + entitlements file"
-            echo "  • Xcode        — requires a real team + matching App Group"
-            echo ""
-            echo "hotd0g route (builds ≤ 24C5037i) uses the App Group for the"
-            echo "worse_query fallback. On builds > 24C5037i, splork is not yet"
-            echo "linked — the IPA will build but DI/grant calls return"
-            echo "'splork exploit not linked in this build'."
+            echo "Signing tools:"
+            echo "  • Sideloadly   — Entitlements → Splork.entitlements.template"
+            echo "  • AltStore     — profile needs App Group capability"
+            echo "  • TrollStore   — ldid -S Splork.entitlements.template Splork.app/Splork"
             echo "=================================================="
           } | tee signing-note.txt
 
-      - name: Copy entitlements template next to the IPA
+      - name: Copy entitlements template
         run: |
           cp Splork.entitlements Splork.entitlements.template
-          echo "--- Splork.entitlements.template ---"
-          cat Splork.entitlements.template
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -181,7 +137,6 @@ jobs:
             Splork.entitlements.template
             signing-note.txt
             build.log
-            schemes.log
           retention-days: 14
           if-no-files-found: error
 
@@ -193,16 +148,13 @@ jobs:
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| Build | \`${{ steps.app.outputs.name }}.ipa\` |"
-            echo "| Scheme | \`${{ steps.resolve.outputs.scheme }}\` |"
-            echo "| Container | \`${{ steps.locate.outputs.container }}\` |"
-            echo "| Xcode | $(xcodebuild -version | head -n1) |"
+            echo "| IPA | \`${{ steps.app.outputs.name }}.ipa\` |"
             echo "| Status | ${{ job.status }} |"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ job.status }}" != "success" ]; then
             echo ""
-            echo "### Last 40 lines of build.log"
+            echo "### Last 60 lines of build.log"
             echo '```'
-            tail -n 40 build.log 2>/dev/null || echo "(no build.log)"
+            tail -n 60 build.log 2>/dev/null || echo "(no build.log)"
             echo '```'
           fi >> "$GITHUB_STEP_SUMMARY"

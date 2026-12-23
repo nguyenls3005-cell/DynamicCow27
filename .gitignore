@@ -37,3 +37,8 @@ fastlane/test_output
 signing-note.txt
 Payload/
 *.log
+Splork.xcodeproj/
+SplorkInfo.plist
+signing-note.txt
+*.log
+Payload/
