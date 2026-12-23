@@ -1,0 +1,208 @@
+name: Build Splork IPA
+
+run-name: Build Splork (${{ github.ref_name }}) #${{ github.run_number }}
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show environment
+        run: |
+          sw_vers
+          uname -a
+          xcodebuild -version
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Verify Xcode after selection
+        run: xcodebuild -version
+
+      - name: Locate Xcode project or workspace
+        id: locate
+        run: |
+          if [ -d "Splork.xcworkspace" ]; then
+            echo "container=Splork.xcworkspace" >> "$GITHUB_OUTPUT"
+            echo "type=workspace" >> "$GITHUB_OUTPUT"
+            echo "Found workspace: Splork.xcworkspace"
+          elif [ -d "Splork.xcodeproj" ]; then
+            echo "container=Splork.xcodeproj" >> "$GITHUB_OUTPUT"
+            echo "type=project" >> "$GITHUB_OUTPUT"
+            echo "Found project: Splork.xcodeproj"
+          else
+            echo "::error::No Splork.xcodeproj or Splork.xcworkspace in repo root."
+            ls -la
+            exit 1
+          fi
+
+      - name: List schemes
+        id: schemes
+        run: |
+          xcodebuild -list -${{ steps.locate.outputs.type }} \
+            ${{ steps.locate.outputs.container }} 2>&1 | tee schemes.log
+
+      - name: Resolve scheme name
+        id: resolve
+        run: |
+          # Prefer "Splork" if it exists. Otherwise take the first scheme listed.
+          if xcodebuild -list -${{ steps.locate.outputs.type }} \
+              ${{ steps.locate.outputs.container }} 2>/dev/null \
+              | awk '/Schemes:/{f=1;next} f&&/^[[:space:]]+[^[:space:]]/{print $1}' \
+              | grep -qx "Splork"; then
+            echo "scheme=Splork" >> "$GITHUB_OUTPUT"
+          else
+            SCHEME=$(xcodebuild -list -${{ steps.locate.outputs.type }} \
+              ${{ steps.locate.outputs.container }} 2>/dev/null \
+              | awk '/Schemes:/{f=1;next} f&&/^[[:space:]]+[^[:space:]]/{print $1;exit}')
+            if [ -z "$SCHEME" ]; then
+              echo "::error::No scheme found in project."
+              cat schemes.log
+              exit 1
+            fi
+            echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Using scheme: $(cat $GITHUB_OUTPUT | grep scheme= | cut -d= -f2)"
+
+      - name: Sanity — bridging header and entitlements exist
+        run: |
+          test -f Splork-Bridging-Header.h || { echo "::error::Splork-Bridging-Header.h missing"; exit 1; }
+          test -f Splork.entitlements      || { echo "::error::Splork.entitlements missing"; exit 1; }
+          test -f Info.plist               || { echo "::error::Info.plist missing"; exit 1; }
+          echo "All required files present."
+
+      - name: Build (unsigned)
+        env:
+          SCHEME: ${{ steps.resolve.outputs.scheme }}
+          CONTAINER: ${{ steps.locate.outputs.container }}
+          CONTAINER_TYPE: ${{ steps.locate.outputs.type }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -"$CONTAINER_TYPE" "$CONTAINER" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            clean build 2>&1 | tee build.log
+
+      - name: Locate built .app
+        id: app
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos \
+            -maxdepth 1 -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No .app found under Release-iphoneos."
+            echo "--- build products ---"
+            find build/Build/Products -maxdepth 3 2>/dev/null || true
+            exit 1
+          fi
+          APP_NAME=$(basename "$APP_PATH" .app)
+          echo "path=$APP_PATH"     >> "$GITHUB_OUTPUT"
+          echo "name=$APP_NAME"     >> "$GITHUB_OUTPUT"
+          echo "Built: $APP_PATH"
+
+      - name: Package unsigned IPA
+        env:
+          APP_PATH: ${{ steps.app.outputs.path }}
+          APP_NAME: ${{ steps.app.outputs.name }}
+        run: |
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -q "${APP_NAME}.ipa" Payload/
+          rm -rf Payload
+          ls -lh "${APP_NAME}.ipa"
+          echo "IPA: ${APP_NAME}.ipa"
+
+      - name: Emit signing note
+        env:
+          APP_NAME: ${{ steps.app.outputs.name }}
+        run: |
+          {
+            echo "=================================================="
+            echo "  ${APP_NAME}.ipa — UNSIGNED"
+            echo "=================================================="
+            echo ""
+            echo "Entitlements expected at signing time:"
+            echo "  com.apple.security.application-groups"
+            echo "    → <your-app-group>   (default: group.cc.forcequit.splork)"
+            echo ""
+            echo "If you sign with a different App Group ID, edit two places"
+            echo "in the source before building:"
+            echo "  1. Splork.entitlements      → com.apple.security.application-groups"
+            echo "  2. Splork/SandboxManager.swift → static let appGroup"
+            echo ""
+            echo "Signing tools that re-inject entitlements:"
+            echo "  • Sideloadly   — set 'Entitlements' to Splork.entitlements.template"
+            echo "  • AltStore     — uses provisioning profile's capabilities"
+            echo "  • TrollStore   — sign with ldid + entitlements file"
+            echo "  • Xcode        — requires a real team + matching App Group"
+            echo ""
+            echo "hotd0g route (builds ≤ 24C5037i) uses the App Group for the"
+            echo "worse_query fallback. On builds > 24C5037i, splork is not yet"
+            echo "linked — the IPA will build but DI/grant calls return"
+            echo "'splork exploit not linked in this build'."
+            echo "=================================================="
+          } | tee signing-note.txt
+
+      - name: Copy entitlements template next to the IPA
+        run: |
+          cp Splork.entitlements Splork.entitlements.template
+          echo "--- Splork.entitlements.template ---"
+          cat Splork.entitlements.template
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Splork-unsigned-ipa
+          path: |
+            ${{ steps.app.outputs.name }}.ipa
+            Splork.entitlements.template
+            signing-note.txt
+            build.log
+            schemes.log
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Splork build"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Build | \`${{ steps.app.outputs.name }}.ipa\` |"
+            echo "| Scheme | \`${{ steps.resolve.outputs.scheme }}\` |"
+            echo "| Container | \`${{ steps.locate.outputs.container }}\` |"
+            echo "| Xcode | $(xcodebuild -version | head -n1) |"
+            echo "| Status | ${{ job.status }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ job.status }}" != "success" ]; then
+            echo ""
+            echo "### Last 40 lines of build.log"
+            echo '```'
+            tail -n 40 build.log 2>/dev/null || echo "(no build.log)"
+            echo '```'
+          fi >> "$GITHUB_STEP_SUMMARY"
