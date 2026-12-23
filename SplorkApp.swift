@@ -1,14 +1,11 @@
-//
-//  DynamicCowApp.swift
-//  DynamicCow
-//
-//  Created by ethernal on 08/01/23.
-//
-
 import SwiftUI
 
 @main
-struct DynamicCowApp: App {
+struct SplorkApp: App {
+    init() {
+        Console.shared.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

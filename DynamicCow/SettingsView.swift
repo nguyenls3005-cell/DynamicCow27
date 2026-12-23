@@ -1,135 +1,195 @@
-//
-//  SettingsView.swift
-//  DynamicCow
-//
-//  Created by ethernal on 11/01/23.
-//
-
 import SwiftUI
-import Foundation
 
 struct SettingsView: View {
-    
-    @State var showPFAlert: Bool = false
-    @State var showASAlert: Bool = false
-    
-    @State var version: String = ""
-    
+
+    @ObservedObject private var console = Console.shared
+    @ObservedObject private var di = DynamicIslandManager.shared
+
+    @State private var buildInfo = ""
+    @State private var activeExploit = ""
+    @State private var escapePath = "/private/var/mobile/Media"
+    @State private var version = ""
+    @State private var showRestoreAlert = false
+    @State private var showResetAlert = false
+    @State private var showIdentityAlert = false
+    @State private var identityText = ""
+
     var body: some View {
-        NavigationStack{
-                List{
-                    
-                    Section {
-                        HStack {
-                            Text("Version")
-                            Spacer()
-                            Text(version)
-                                .foregroundColor(.secondary)
-                        }
-                        
-                        
-                    } header: {
-                        Text("General")
-                    } footer: {
-                        //
-                    }
-                    
-                    Section {
-                        Button {
-                            withAnimation{
-                                showPFAlert = true
-                            }
-                        } label: {
-                            Text("Restore plist file")
-                                .font(.headline)
-                                .foregroundColor(.red)
-                        }
-                        .alert("Are you sure?", isPresented: $showPFAlert) {
-                            Button("Yes", role: .destructive) {
-                                
-                                // restore plist
-                                killMobileGestalt()
-                                
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0){
-                                    respring()
-                                }
-                                
-                                
-                            }
-                            Button("Cancel", role: .cancel) { }
-                        } message: {
-                            Text("You are going to reset the plist file to its initial state.")
-                        }
-                        
-                        Button {
-                            withAnimation{
-                                showASAlert = true
-                            }
-                        } label: {
-                            Text("Reset app state")
-                                .font(.headline)
-                                .foregroundColor(.red)
-                        }
-                        .alert("Are you sure?", isPresented: $showASAlert) {
-                            Button("Yes", role: .destructive) { UserDefaults.standard.resetAppState() }
-                            Button("Cancel", role: .cancel) { }
-                        } message: {
-                            Text("You are going to reset app current state.")
-                        }
-
-
-                    } header: {
-                        Text("Troubleshoot")
-                    } footer: {
-                        Text("Normally the app should not corrupt the plist file, but in rare cases it can happen, especially if you have made changes manually through Santander, this can lead to an app crash when you try to enable or disable the dynamic island. To restore it to its initial state, click Restore plist file.\n\nIf the app thinks you have dynamic island turned on but it is disabled click on Reset app state.")
-                    }
-
-                    
-                    Section{
-                        HStack {
-                            Button {
-                                withAnimation {
-                                    respring()
-                                }
-                                
-                            } label: {
-                                Text("Respring")
-                                    .font(.headline)
-                                    .foregroundColor(.cyan)
-                            }
-                            
-                            Spacer()
-                        }
-                    }
-            }
-            .onAppear{
-                version = Bundle.main.infoDictionary!["CFBundleShortVersionString"]! as! String
+        NavigationStack {
+            List {
+                versionSection
+                buildSection
+                backupSection
+                escapeSection
+                utilitiesSection
+                logSection
             }
             .navigationTitle("Settings")
+            .onAppear {
+                buildInfo = SandboxManager.currentBuild()
+                activeExploit = SandboxManager.currentExploit().rawValue
+                version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"
+            }
+            .alert("App Identity", isPresented: $showIdentityAlert) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(identityText)
+            }
         }
     }
-    
-    func respring(){
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
 
-            let view = UIView(frame: UIScreen.main.bounds)
-            view.backgroundColor = .black
-            view.alpha = 0
+    // MARK: - sections
 
-            UIApplication.shared.connectedScenes.map({ $0 as? UIWindowScene }).compactMap({ $0 }).first!.windows.first!.addSubview(view)
-            UIView.animate(withDuration: 0.2, delay: 0, animations: {
-                view.alpha = 1
-            })
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: {
-                respringBackboard()
-            })
+    private var versionSection: some View {
+        Section("General") {
+            HStack {
+                Text("Version")
+                Spacer()
+                Text(version).foregroundStyle(.secondary)
+            }
+        }
     }
-    
-}
 
-struct SettingsView_Previews: PreviewProvider {
-    static var previews: some View {
-        SettingsView()
+    private var buildSection: some View {
+        Section {
+            LabeledContent("Build", value: buildInfo.isEmpty ? "?" : buildInfo)
+            LabeledContent("Exploit", value: activeExploit)
+            if SandboxManager.currentExploit() == .splork {
+                Text("Build > 24C5037i (27.3 beta 1). Splork is not linked into this tree — every DI and grant action fails until it is.")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Build / Route")
+        } footer: {
+            Text("≤ 24C5037i → hotd0g + worse_query. Above → splork (not linked).")
+        }
+    }
+
+    private var backupSection: some View {
+        Section {
+            LabeledContent("Backup", value: di.backupInfo())
+
+            Button("Backup MobileGestalt now (overwrite)") {
+                DispatchQueue.global().async {
+                    switch di.backup(overwrite: true) {
+                    case .success(let msg): print("[util] backup: \(msg)")
+                    case .failure(let e):   print("[util] backup: \(e.localizedDescription)")
+                    }
+                }
+            }
+
+            Button("Restore from backup") {
+                showRestoreAlert = true
+            }
+            .foregroundColor(.red)
+            .alert("Restore MobileGestalt?", isPresented: $showRestoreAlert) {
+                Button("Yes", role: .destructive) {
+                    DispatchQueue.global().async {
+                        switch di.restoreBackup() {
+                        case .success:
+                            print("[util] restore ok")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                                respringBackboard()
+                            }
+                        case .failure(let e):
+                            print("[util] restore: \(e.localizedDescription)")
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Restores MobileGestalt from the latest backup and resprings.")
+            }
+        } header: {
+            Text("MobileGestalt Backup")
+        } footer: {
+            Text("Backup is taken automatically on first Enable. Never overwritten unless you tap 'Backup now'. Disable refuses to run if no valid backup exists.")
+        }
+    }
+
+    private var escapeSection: some View {
+        Section {
+            TextField("Path", text: $escapePath)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Grant this path") {
+                DispatchQueue.global().async {
+                    do {
+                        try SandboxManager.grant(escapePath)
+                        print("[escape] granted: \(escapePath)")
+                    } catch {
+                        print("[escape] failed: \(error.localizedDescription)")
+                    }
+                }
+            }
+            .disabled(escapePath.isEmpty)
+        } header: {
+            Text("Sandbox Escape")
+        } footer: {
+            Text("Manually grant a path via the active exploit. Auto-routes worse_query → hd_grant → hd_fid_grant → hd_photos_grant, then walks to the parent directory if exact fails.")
+        }
+    }
+
+    private var utilitiesSection: some View {
+        Section {
+            Button("Reset DI state (UserDefaults only)") {
+                showResetAlert = true
+            }
+            .alert("Reset DI state?", isPresented: $showResetAlert) {
+                Button("Yes", role: .destructive) {
+                    UserDefaults.standard.removeObject(forKey: "di_enabled")
+                    UserDefaults.standard.removeObject(forKey: "di_device")
+                    UserDefaults.standard.synchronize()
+                    di.isEnabled = false
+                    print("[util] DI UserDefaults cleared — MobileGestalt and backup untouched")
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Clears the 'enabled' flag and device selection. Does NOT touch MobileGestalt or the backup file.")
+            }
+
+            Button("Show app identity") {
+                let r = hd_identity() as? [AnyHashable: Any] ?? [:]
+                identityText = """
+                bundle: \(r["bundleID"] ?? "?")
+                os: \(r["os"] ?? "?")
+                build: \(r["build"] ?? "?")
+                uid: \(r["uid"] ?? "?")
+                pid: \(r["pid"] ?? "?")
+                machine: \(r["machine"] ?? "?")
+                """
+                showIdentityAlert = true
+            }
+
+            Button("Respring") {
+                respringBackboard()
+            }
+        } header: {
+            Text("Utilities")
+        }
+    }
+
+    private var logSection: some View {
+        Section {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    Text(console.output)
+                        .font(.system(.footnote, design: .monospaced))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id("bottom")
+                }
+                .frame(height: 260)
+                .onChange(of: console.output) { _, _ in
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
+            Button("Clear") { console.output = "" }
+        } header: {
+            Text("Log")
+        } footer: {
+            Text("Captures stdout from the app. Xcode console and this view show the same stream.")
+        }
     }
 }
