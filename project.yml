@@ -32,12 +32,9 @@ targets:
           - "*.json"
           - "*.txt"
           - "*.yml"
-          - "LICENSE.md"
-          - "README.md"
-      - path: DynamicCow
-        includes:
-          - "helpers.h"
-          - "helpers.m"
+          - "LICENSE*"
+          - "README*"
+          - "Preview Content/**"
 
     info:
       path: SplorkInfo.plist

@@ -34,20 +34,32 @@ jobs:
 
       - name: Sanity — required files present
         run: |
-          test -f project.yml              || { echo "::error::project.yml missing"; exit 1; }
-          test -f Splork-Bridging-Header.h || { echo "::error::Splork-Bridging-Header.h missing"; exit 1; }
-          test -f Splork.entitlements      || { echo "::error::Splork.entitlements missing"; exit 1; }
-          test -f SplorkApp.swift          || { echo "::error::SplorkApp.swift missing"; exit 1; }
-          test -f ContentView.swift        || { echo "::error::ContentView.swift missing"; exit 1; }
-          test -f SettingsView.swift       || { echo "::error::SettingsView.swift missing"; exit 1; }
-          test -f AppearanceCellView.swift || { echo "::error::AppearanceCellView.swift missing"; exit 1; }
-          test -f DynamicIslandManager.swift || { echo "::error::DynamicIslandManager.swift missing"; exit 1; }
-          test -f SandboxManager.swift     || { echo "::error::SandboxManager.swift missing"; exit 1; }
-          test -f Console.swift            || { echo "::error::Console.swift missing"; exit 1; }
-          test -f Hotd0gShim.m             || { echo "::error::Hotd0gShim.m missing"; exit 1; }
-          test -f worse_query.m            || { echo "::error::worse_query.m missing"; exit 1; }
-          test -f pathleak.m               || { echo "::error::pathleak.m missing"; exit 1; }
-          test -f DynamicCow/helpers.m     || { echo "::error::DynamicCow/helpers.m missing"; exit 1; }
+          MISSING=""
+          for f in \
+            project.yml \
+            Splork-Bridging-Header.h \
+            Splork.entitlements \
+            SplorkApp.swift \
+            ContentView.swift \
+            SettingsView.swift \
+            AppearanceCellView.swift \
+            DynamicIslandManager.swift \
+            SandboxManager.swift \
+            Console.swift \
+            Hotd0gShim.h Hotd0gShim.m \
+            worse_query.h worse_query.m \
+            pathleak.h pathleak.m \
+            Extensions/Alert++.swift \
+            Extensions/MachineName.swift \
+            Exploit/helpers.h Exploit/helpers.m ; do
+            [ -f "$f" ] || MISSING="$MISSING $f"
+          done
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required files:$MISSING"
+            echo "--- Repo tree (depth 3) ---"
+            find . -maxdepth 3 -not -path './.git/*' | sort
+            exit 1
+          fi
           echo "All required files present."
 
       - name: Generate Xcode project
@@ -125,8 +137,7 @@ jobs:
           } | tee signing-note.txt
 
       - name: Copy entitlements template
-        run: |
-          cp Splork.entitlements Splork.entitlements.template
+        run: cp Splork.entitlements Splork.entitlements.template
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
