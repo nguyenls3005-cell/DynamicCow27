@@ -36,8 +36,8 @@ struct AppearanceCellView: View {
                             Spacer()
                             if selected == device {
                                 Image(systemName: "checkmark")
+                                    .font(.body.weight(.semibold))
                                     .foregroundColor(.accentColor)
-                                    .fontWeight(.semibold)
                             }
                         }
                         .contentShape(Rectangle())

@@ -51,7 +51,8 @@ struct SandboxManager {
     // MARK: - entitlements
 
     static func entitledAppGroups() -> [String] {
-        return (sp_entitled_groups() as? [String]) ?? []
+        guard let arr = sp_entitled_groups() as NSArray? else { return [] }
+        return arr.compactMap { $0 as? String }
     }
 
     static func resolvableAppGroups() -> [String] {
