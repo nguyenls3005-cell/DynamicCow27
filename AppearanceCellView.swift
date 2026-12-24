@@ -5,49 +5,92 @@ struct AppearanceCellView: View {
     @Binding var selected: DIDeviceType?
     @ObservedObject private var di = DynamicIslandManager.shared
 
+    /// Currently chosen “other” subtype (nil = using one of the two primary cards)
+    private var otherSelection: DIDeviceType? {
+        guard let s = selected, !s.isPrimary else { return nil }
+        return s
+    }
+
     var body: some View {
         List {
-            // MARK: Primary Dynamic Island layouts
+            // MARK: Live status from MobileGestalt
+            Section {
+                HStack {
+                    Text("Current subtype")
+                    Spacer()
+                    Text(di.currentSubtypeLabel)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
+            } header: {
+                Text("MobileGestalt")
+            } footer: {
+                Text("Read live from com.apple.MobileGestalt.plist. Updates after Enable / Disable.")
+            }
+
+            // MARK: Primary layout — same look as original DynamicCow
             Section {
                 HStack(spacing: 10) {
-                    primaryCard(.iPhoneAir, title: "iPhone Air")
-                    Spacer(minLength: 8)
-                    primaryCard(.iPhone18Pro, title: "iPhone 18 Pro\nPro Max")
+                    primaryCard(
+                        .iPhoneAir,
+                        title: "iPhone Air",
+                        isOn: selected == .iPhoneAir
+                    )
+                    Spacer()
+                    primaryCard(
+                        .iPhone18Pro,
+                        title: "iPhone 18 Pro\nPro Max",
+                        isOn: selected == .iPhone18Pro
+                    )
                 }
                 .padding(.vertical, 4)
             } header: {
-                Text("Dynamic Island")
+                Text("Layout")
             } footer: {
-                Text("Choose between the iPhone Air and the iPhone 18 Pro / Pro Max layout.")
+                Text("Choose between the iPhone Air and the iPhone 18 Pro / Pro Max layout before start.")
+                    .padding(.top, 2)
             }
 
-            // MARK: Other subtypes — list / picker style like MobileGestalt presets
+            // MARK: Other subtypes — picker row like “Device artwork (subtype)”
             Section {
-                ForEach(DIDeviceType.otherCases) { device in
-                    Button {
-                        withAnimation {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            selected = device
+                HStack {
+                    Text("Device artwork (subtype)")
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Menu {
+                        Button {
+                            if let s = selected, !s.isPrimary {
+                                selected = nil
+                            }
+                        } label: {
+                            labelRow("None", checked: otherSelection == nil)
                         }
-                    } label: {
-                        HStack {
-                            Text("\(device.subtype) (\(device.label))")
-                                .foregroundColor(.primary)
-                            Spacer()
-                            if selected == device {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundColor(.accentColor)
+                        Divider()
+                        ForEach(DIDeviceType.otherCases) { device in
+                            Button {
+                                withAnimation {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    selected = device
+                                }
+                            } label: {
+                                labelRow(
+                                    "\(device.subtype) (\(device.label))",
+                                    checked: selected == device
+                                )
                             }
                         }
-                        .contentShape(Rectangle())
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(otherMenuTitle)
+                                .foregroundColor(.accentColor)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.accentColor)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
-            } header: {
-                Text("Other subtypes")
             } footer: {
-                Text("Same as Device Subtype presets. Writes the matching key + IOKit canvas unless “Don’t fix status bar” is on.")
+                Text("Tap to pick another Dynamic Island / resolution key. Selecting one also writes the matching IOKit canvas unless “Don’t fix status bar” is on.")
             }
 
             // MARK: Options
@@ -73,24 +116,46 @@ struct AppearanceCellView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .onAppear {
+            DispatchQueue.global(qos: .userInitiated).async {
+                di.refreshFromPlist()
+            }
+        }
+    }
+
+    private var otherMenuTitle: String {
+        if let o = otherSelection {
+            return "\(o.subtype) (\(o.label))"
+        }
+        return "None"
     }
 
     @ViewBuilder
-    private func primaryCard(_ type: DIDeviceType, title: String) -> some View {
+    private func labelRow(_ title: String, checked: Bool) -> some View {
+        HStack {
+            Text(title)
+            if checked {
+                Spacer()
+                Image(systemName: "checkmark")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func primaryCard(_ type: DIDeviceType, title: String, isOn: Bool) -> some View {
         VStack(alignment: .center, spacing: 10) {
             Image(systemName: "iphone.gen3")
-                .font(.system(size: 96))
+                .font(.system(size: 120))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.white.opacity(0.7))
 
             Text(title)
                 .multilineTextAlignment(.center)
-                .font(.subheadline)
 
-            Image(systemName: selected == type ? "checkmark.circle.fill" : "circle")
-                .foregroundColor(selected == type ? .white : .secondary)
-                .font(.title2)
-                .padding(.top, 2)
+            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                .foregroundColor(isOn ? .white : .secondary)
+                .font(.title)
+                .padding([.horizontal, .top])
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())

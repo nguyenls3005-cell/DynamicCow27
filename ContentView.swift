@@ -69,14 +69,21 @@ struct ContentView: View {
             }
             .padding()
             .onAppear {
-                if di.isEnabled {
-                    withAnimation {
-                        selected = di.deviceType
+                DispatchQueue.global(qos: .userInitiated).async {
+                    di.refreshFromPlist()
+                    DispatchQueue.main.async {
+                        if di.isEnabled {
+                            withAnimation { selected = di.deviceType }
+                        } else if let n = di.currentSubtype,
+                                  let t = di.deviceType(forSubtype: n) {
+                            // Pre-select matching card when live value matches a known type
+                            selected = t
+                        }
                     }
                 }
             }
             .navigationTitle("DynamicCow")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     NavigationLink {

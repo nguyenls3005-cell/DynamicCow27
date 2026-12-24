@@ -103,6 +103,12 @@ final class DynamicIslandManager: ObservableObject {
     /// Default is false → fix status bar (write iokit).
     @Published var dontFixStatusBar: Bool = UserDefaults.standard.bool(forKey: "di_dont_fix_statusbar")
 
+    /// Live ArtworkDeviceSubType read from MobileGestalt (nil if unreadable).
+    @Published var currentSubtype: Int? = nil
+
+    /// Human label for the live subtype (e.g. "iPhone 16 Pro (2622)" or "Original (2556)").
+    @Published var currentSubtypeLabel: String = "—"
+
     private let mgCachesDir = "/private/var/containers/Shared/SystemGroup/"
         + "systemgroup.com.apple.mobilegestaltcache/Library/Caches"
     private var mgPath: String { mgCachesDir + "/com.apple.MobileGestalt.plist" }
@@ -134,6 +140,66 @@ final class DynamicIslandManager: ObservableObject {
         dontFixStatusBar = value
         UserDefaults.standard.set(value, forKey: "di_dont_fix_statusbar")
         UserDefaults.standard.synchronize()
+    }
+
+    // MARK: - live MobileGestalt read
+
+    /// Read ArtworkDeviceSubType from the live MobileGestalt cache.
+    func readCurrentSubtype() -> Int? {
+        // Prefer granted / symlink path; fall back to direct path without grant attempt first.
+        let paths = mgCandidatePaths()
+        for path in paths {
+            if let n = subtypeFromPlist(at: path) {
+                return n
+            }
+        }
+        // Try grant then re-read
+        _ = SandboxManager.grantMobileGestalt()
+        for path in mgCandidatePaths() {
+            if let n = subtypeFromPlist(at: path) {
+                return n
+            }
+        }
+        return nil
+    }
+
+    private func subtypeFromPlist(at path: String) -> Int? {
+        guard let root = readValidPlist(at: path),
+              let extra = root["CacheExtra"] as? [String: Any],
+              let art = extra["oPeik/9e8lQWMszEjbPzng"] as? [String: Any]
+        else { return nil }
+        if let n = art["ArtworkDeviceSubType"] as? Int { return n }
+        if let n = art["ArtworkDeviceSubType"] as? NSNumber { return n.intValue }
+        return nil
+    }
+
+    /// Map a raw subtype int to a known DIDeviceType (first match wins).
+    func deviceType(forSubtype n: Int) -> DIDeviceType? {
+        DIDeviceType.allCases.first { $0.subtype == n }
+    }
+
+    /// Refresh published currentSubtype / label from disk. Safe to call from background then hop to main.
+    func refreshFromPlist() {
+        let n = readCurrentSubtype()
+        let label: String
+        if let n = n {
+            if let t = deviceType(forSubtype: n) {
+                label = "\(t.label) (\(n))"
+            } else {
+                label = "Original (\(n))"
+            }
+        } else {
+            label = "—"
+        }
+        DispatchQueue.main.async {
+            self.currentSubtype = n
+            self.currentSubtypeLabel = label
+            // If enabled flag is set, keep deviceType in sync with live value when possible
+            if self.isEnabled, let n = n, let t = self.deviceType(forSubtype: n) {
+                self.deviceType = t
+            }
+            print("[DI] live subtype → \(label)")
+        }
     }
 
     private func readValidPlist(at path: String) -> [String: Any]? {
@@ -288,6 +354,7 @@ final class DynamicIslandManager: ObservableObject {
             UserDefaults.standard.synchronize()
             let mode = self.dontFixStatusBar ? "subtype-only" : "subtype+iokit"
             print("[DI] enabled: \(type.label) — subtype \(type.subtype), canvas \(type.canvasWidth)x\(type.canvasHeight) [\(mode)]")
+            self.refreshFromPlist()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { NeoRespring.perform() }
         }
         return .success(())
@@ -303,29 +370,48 @@ final class DynamicIslandManager: ObservableObject {
                                     userInfo: [NSLocalizedDescriptionKey: "no valid backup"]))
         }
 
+        // Restore original MobileGestalt from backup
         if case .failure(let e) = restoreBackup() { return .failure(e) }
 
-        do {
-            try SandboxManager.grantDirectory(iokitDir)
-            if FileManager.default.fileExists(atPath: iokitPath) {
-                try FileManager.default.removeItem(atPath: iokitPath)
-                print("[DI] removed iokit plist")
-            }
-        } catch {
-            print("[DI] iokit cleanup failed (continuing): \(error.localizedDescription)")
-        }
+        // Delete IOKit canvas file (stock resolution)
+        removeIOKit()
 
-        // Restore symlink now that we're done with MobileGestalt.
         SandboxManager.releaseMobileGestalt()
 
         DispatchQueue.main.async {
             self.isEnabled = false
             UserDefaults.standard.set(false, forKey: "di_enabled")
+            UserDefaults.standard.removeObject(forKey: "di_device")
             UserDefaults.standard.synchronize()
-            print("[DI] disabled")
+            print("[DI] disabled — backup restored, iokit removed")
+            self.refreshFromPlist()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { NeoRespring.perform() }
         }
         return .success(())
+    }
+
+    /// Grant Preferences (or parents) and delete the IOKit canvas plist if present.
+    private func removeIOKit() {
+        let candidates = [
+            iokitDir,
+            "/private/var/mobile/Library",
+            "/private/var/mobile",
+        ]
+        for dir in candidates {
+            do { try SandboxManager.grantDirectory(dir) } catch {
+                print("[DI] iokit grant \(dir): \(error.localizedDescription)")
+            }
+        }
+        guard FileManager.default.fileExists(atPath: iokitPath) else {
+            print("[DI] iokit plist already absent")
+            return
+        }
+        do {
+            try FileManager.default.removeItem(atPath: iokitPath)
+            print("[DI] removed iokit plist")
+        } catch {
+            print("[DI] iokit remove failed: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - writers
