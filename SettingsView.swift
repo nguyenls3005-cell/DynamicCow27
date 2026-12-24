@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
 
@@ -13,6 +14,7 @@ struct SettingsView: View {
     @State private var showResetAlert = false
     @State private var showIdentityAlert = false
     @State private var identityText = ""
+    @State private var copyCount = 0
 
     var body: some View {
         List {
@@ -195,11 +197,24 @@ struct SettingsView: View {
                     withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }
+
+            Button {
+                UIPasteboard.general.string = console.output
+                copyCount += 1
+                print("[util] log copied to clipboard (\(console.output.count) chars)")
+            } label: {
+                HStack {
+                    Image(systemName: "doc.on.doc")
+                    Text(copyCount > 0 ? "Copy log (\(copyCount))" : "Copy log")
+                }
+            }
+            .disabled(console.output.isEmpty)
+
             Button("Clear") { console.output = "" }
         } header: {
             Text("Log")
         } footer: {
-            Text("Captures stdout from the app. Xcode console and this view show the same stream.")
+            Text("Captures stdout from the app. 'Copy log' puts the full buffer on the pasteboard — paste into Notes or Messages.")
         }
     }
 }

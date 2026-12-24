@@ -47,10 +47,46 @@ struct SandboxManager {
         return b <= "24C5037i" ? .hotd0gWorse : .splork
     }
 
-    // MARK: - write test
+    // MARK: - paths
 
-    /// Actual write test — access(W_OK) can lie about sandbox state, so we
-    /// create and delete a temp file in the directory instead.
+    /// Path in the app's own App Group container. When the symlink is in place,
+    /// this points to the real MobileGestalt plist and the extension covers it
+    /// through the symlink path.
+    static func groupCachesPlistPath() -> String? {
+        guard let groupRoot = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
+        return groupRoot.appendingPathComponent("Library/Caches/com.apple.MobileGestalt.plist").path
+    }
+
+    static func groupCachesDir() -> String? {
+        guard let groupRoot = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
+        return groupRoot.appendingPathComponent("Library/Caches").path
+    }
+
+    // MARK: - helpers
+
+    private static func ensureGroupLibrary() {
+        guard let groupRoot = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroup) else { return }
+        let library = groupRoot.appendingPathComponent("Library").path
+        try? FileManager.default.createDirectory(
+            atPath: library, withIntermediateDirectories: true, attributes: nil)
+    }
+
+    /// worse_query's own clean_symlink() deletes the symlink at the end so the
+    /// path-based extension is orphaned. Recreate it manually.
+    private static func recreateSymlink() {
+        guard let groupRoot = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: appGroup) else { return }
+        let library = groupRoot.appendingPathComponent("Library").path
+        let cachesDir = groupRoot.appendingPathComponent("Library/Caches").path
+        let fm = FileManager.default
+        try? fm.createDirectory(atPath: library, withIntermediateDirectories: true, attributes: nil)
+        try? fm.removeItem(atPath: cachesDir)
+        try? fm.createSymbolicLink(atPath: cachesDir, withDestinationPath: mgCachesDir)
+    }
+
     private static func canWrite(dir: String) -> Bool {
         let probe = dir + "/.splork_probe_\(UUID().uuidString)"
         let ok = FileManager.default.createFile(atPath: probe, contents: Data())
@@ -60,23 +96,13 @@ struct SandboxManager {
         return ok
     }
 
+    private static func canWriteViaSymlink() -> Bool {
+        guard let symDir = groupCachesDir() else { return false }
+        return canWrite(dir: symDir)
+    }
+
     // MARK: - MobileGestalt grant
 
-    /// Grant read-write access to the MobileGestalt Caches directory.
-    ///
-    /// `worse_query` is the only route that yields a **read-write** extension:
-    /// it swaps `<appGroup>/Library/Caches` for a symlink pointing at the
-    /// SystemGroup Caches path, then queries containermanagerd for the group's
-    /// part 3. The daemon resolves the symlink and issues a read-write token
-    /// for the resolved target.
-    ///
-    /// `create_dir: true` skips worse_query's own lstat pre-check — the target
-    /// is not stat-able before we hold an extension, so that check would always
-    /// bounce with -255. The daemon does the resolution itself; the symlink is
-    /// enough.
-    ///
-    /// VoiceShortcuts (hd_grant) and LocalStorage (hd_fid_grant) both fall back
-    /// to read-only extensions — useful for backup, useless for write.
     static func grantMobileGestalt() -> Bool {
         guard currentExploit() != .splork else {
             print("[grant] MobileGestalt: splork not linked")
@@ -88,41 +114,57 @@ struct SandboxManager {
 
         if mgGranted { return true }
 
-        let altFlags = ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26
+        ensureGroupLibrary()
 
-        // Route 1 — worse_query symlink with create_dir=true.
-        // This is the only route that yields read-write for SystemGroup paths.
+        let altFlags = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+
+        // Route 1: worse_query with create_dir=true skips the lstat pre-check
+        // (the target isn't stat-able before a grant, so lstat=false always
+        // bounced with -255). Daemon resolves the symlink itself.
         let h = worse_query(mgCachesDir, appGroup, altFlags, true)
         if h > 0 {
-            let writable = canWrite(dir: mgCachesDir)
-            print("[grant] MobileGestalt via worse_query symlink (handle \(h), writable=\(writable))")
-            mgGranted = true
-            return true
-        }
-        print("[grant] worse_query symlink returned \(h)")
+            // worse_query cleaned our symlink at the end — put it back so the
+            // extension (whichever path it scoped to) stays connected.
+            recreateSymlink()
 
-        // Route 2 — VoiceShortcuts bookmark (read-only, but still useful).
+            let wDirect  = canWrite(dir: mgCachesDir)
+            let wSymlink = canWriteViaSymlink()
+            print("[grant] worse_query → handle \(h), writable direct=\(wDirect) symlink=\(wSymlink)")
+            if wDirect || wSymlink {
+                mgGranted = true
+                return true
+            }
+            print("[grant] worse_query gave handle but write refused — extension is read-only")
+        } else {
+            print("[grant] worse_query returned \(h) (-1 ag, -2 dlsym, -3 query, -4 symlink, -5 daemon reject, -6 no token)")
+        }
+
+        // Route 2: VoiceShortcuts bookmark (read-only on this path, but still
+        // useful — backup works through it).
         if let r = hd_grant(mgCachesDir), (r["ok"] as? Bool) == true {
-            let writable = canWrite(dir: mgCachesDir)
-            print("[grant] MobileGestalt via hd_grant bookmark (writable=\(writable))")
-            mgGranted = true
-            return true
+            let wDirect  = canWrite(dir: mgCachesDir)
+            let wSymlink = canWriteViaSymlink()
+            print("[grant] hd_grant → writable direct=\(wDirect) symlink=\(wSymlink)")
+            if wDirect || wSymlink {
+                mgGranted = true
+                return true
+            }
+        } else {
+            print("[grant] hd_grant failed")
         }
-        print("[grant] hd_grant bookmark failed")
 
-        // Route 3 — LocalStorage fid.
+        // Route 3: fid
         if let r = hd_fid_grant(mgCachesDir), (r["ok"] as? Bool) == true {
-            let writable = canWrite(dir: mgCachesDir)
-            print("[grant] MobileGestalt via hd_fid_grant (writable=\(writable))")
-            mgGranted = true
-            return true
+            let w = canWrite(dir: mgCachesDir)
+            print("[grant] hd_fid_grant → writable=\(w)")
+            if w { mgGranted = true; return true }
+        } else {
+            print("[grant] hd_fid_grant failed")
         }
-        print("[grant] hd_fid_grant failed")
 
-        // Route 4 — verify any access.
+        // Route 4: verify any read access
         if access(mgCachesDir, R_OK) == 0 || access(mgPlistPath, R_OK) == 0 {
-            let writable = canWrite(dir: mgCachesDir)
-            print("[grant] MobileGestalt accessible via access() (writable=\(writable))")
+            print("[grant] MobileGestalt readable only — no write route succeeded")
             mgGranted = true
             return true
         }
@@ -131,9 +173,8 @@ struct SandboxManager {
         return false
     }
 
-    /// True if the directory can actually be written to right now.
     static func mobileGestaltWritable() -> Bool {
-        return canWrite(dir: mgCachesDir)
+        return canWrite(dir: mgCachesDir) || canWriteViaSymlink()
     }
 
     // MARK: - generic grant

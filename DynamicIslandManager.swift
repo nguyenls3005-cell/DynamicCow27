@@ -78,6 +78,17 @@ final class DynamicIslandManager: ObservableObject {
         return obj
     }
 
+    /// Paths that can reach the MobileGestalt plist. Both resolve to the same
+    /// inode when the symlink is in place, but the sandbox extension may be
+    /// scoped to only one — read/write must try both.
+    private func mgCandidatePaths() -> [String] {
+        var paths = [mgPath]
+        if let sym = SandboxManager.groupCachesPlistPath(), sym != mgPath {
+            paths.append(sym)
+        }
+        return paths
+    }
+
     // MARK: - backup / restore
 
     @discardableResult
@@ -91,19 +102,25 @@ final class DynamicIslandManager: ObservableObject {
                               userInfo: [NSLocalizedDescriptionKey: "cannot grant MobileGestalt cache access"])
             }
 
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: mgPath)) else {
+            var data: Data?
+            for path in mgCandidatePaths() {
+                if let d = try? Data(contentsOf: URL(fileURLWithPath: path)), !d.isEmpty {
+                    data = d; break
+                }
+            }
+            guard let currentData = data else {
                 throw NSError(domain: "DI", code: 10,
                               userInfo: [NSLocalizedDescriptionKey: "MobileGestalt unreadable"])
             }
             guard let parsed = try? PropertyListSerialization.propertyList(
-                    from: data, options: [], format: nil) as? [String: Any],
+                    from: currentData, options: [], format: nil) as? [String: Any],
                   parsed["CacheExtra"] != nil
             else {
                 throw NSError(domain: "DI", code: 11,
                               userInfo: [NSLocalizedDescriptionKey: "MobileGestalt is not a valid plist — refusing to back up"])
             }
 
-            try data.write(to: backupURL, options: .atomic)
+            try currentData.write(to: backupURL, options: .atomic)
 
             var url = backupURL
             var values = URLResourceValues()
@@ -115,8 +132,8 @@ final class DynamicIslandManager: ObservableObject {
                 throw NSError(domain: "DI", code: 12,
                               userInfo: [NSLocalizedDescriptionKey: "backup validation failed"])
             }
-            print("[DI] backup ok: \(data.count) B → \(backupURL.lastPathComponent)")
-            return .success("\(data.count) B")
+            print("[DI] backup ok: \(currentData.count) B → \(backupURL.lastPathComponent)")
+            return .success("\(currentData.count) B")
         } catch {
             print("[DI] backup failed: \(error.localizedDescription)")
             return .failure(error)
@@ -146,8 +163,8 @@ final class DynamicIslandManager: ObservableObject {
                 throw NSError(domain: "DI", code: 17,
                               userInfo: [NSLocalizedDescriptionKey: "MobileGestalt directory is read-only — worse_query symlink failed"])
             }
-            try backupData.write(to: URL(fileURLWithPath: mgPath), options: .atomic)
-            guard readValidPlist(at: mgPath) != nil else {
+            try writeBothPaths(backupData)
+            guard mgCandidatePaths().contains(where: { readValidPlist(at: $0) != nil }) else {
                 throw NSError(domain: "DI", code: 3,
                               userInfo: [NSLocalizedDescriptionKey: "post-restore validation failed"])
             }
@@ -167,7 +184,6 @@ final class DynamicIslandManager: ObservableObject {
             return .failure(SandboxError.splorkNotLinked)
         }
 
-        // 1. First-time backup. Never overwrites. Validate existing otherwise.
         if !hasBackup() {
             if case .failure(let e) = backup(overwrite: false) { return .failure(e) }
         } else {
@@ -177,10 +193,7 @@ final class DynamicIslandManager: ObservableObject {
             }
         }
 
-        // 2. Write MobileGestalt subtype.
         if case .failure(let e) = writeSubtype(type.subtype) { return .failure(e) }
-
-        // 3. Write iokit canvas plist.
         if case .failure(let e) = writeIOKit(type) { return .failure(e) }
 
         DispatchQueue.main.async {
@@ -229,6 +242,23 @@ final class DynamicIslandManager: ObservableObject {
 
     // MARK: - internals
 
+    /// Write plist via every candidate path. Extension may be scoped to one.
+    private func writeBothPaths(_ data: Data) throws {
+        var lastError: Error?
+        for path in mgCandidatePaths() {
+            do {
+                try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+                print("[DI] wrote MobileGestalt via \(path == mgPath ? "direct" : "symlink") path")
+                return
+            } catch {
+                lastError = error
+                print("[DI] write refused at \(path == mgPath ? "direct" : "symlink") path: \(error.localizedDescription)")
+            }
+        }
+        throw lastError ?? NSError(domain: "DI", code: 18,
+                                   userInfo: [NSLocalizedDescriptionKey: "write failed on all candidate paths"])
+    }
+
     private func writeSubtype(_ subtype: Int) -> Result<Void, Error> {
         do {
             guard SandboxManager.grantMobileGestalt() else {
@@ -238,14 +268,18 @@ final class DynamicIslandManager: ObservableObject {
             guard SandboxManager.mobileGestaltWritable() else {
                 throw NSError(domain: "DI", code: 16,
                               userInfo: [NSLocalizedDescriptionKey:
-                                "MobileGestalt directory is read-only — worse_query symlink gave no write extension (hd_grant only grants read)"])
+                                "MobileGestalt directory is read-only — worse_query symlink did not yield write"])
             }
 
-            let url = URL(fileURLWithPath: mgPath)
-
-            guard let data = try? Data(contentsOf: url),
+            var data: Data?
+            for path in mgCandidatePaths() {
+                if let d = try? Data(contentsOf: URL(fileURLWithPath: path)), !d.isEmpty {
+                    data = d; break
+                }
+            }
+            guard let currentData = data,
                   let plist = try? PropertyListSerialization.propertyList(
-                    from: data, options: .mutableContainersAndLeaves, format: nil
+                    from: currentData, options: .mutableContainersAndLeaves, format: nil
                   ) as? NSMutableDictionary,
                   let cacheExtra = plist["CacheExtra"] as? NSMutableDictionary
             else {
@@ -275,17 +309,22 @@ final class DynamicIslandManager: ObservableObject {
                               userInfo: [NSLocalizedDescriptionKey: "in-memory validation failed — refusing to write"])
             }
 
-            try newData.write(to: url, options: .atomic)
+            try writeBothPaths(newData)
             print("[DI] MobileGestalt subtype → \(subtype) (\(newData.count) B written)")
 
-            guard let post = readValidPlist(at: mgPath),
-                  let postCacheExtra = post["CacheExtra"] as? [String: Any],
-                  let postArtwork = postCacheExtra["oPeik/9e8lQWMszEjbPzng"] as? [String: Any],
-                  (postArtwork["ArtworkDeviceSubType"] as? Int) == subtype
-            else {
+            // Post-write verify from whichever path is readable now.
+            let verified = mgCandidatePaths().contains { path -> Bool in
+                guard let post = readValidPlist(at: path),
+                      let pce = post["CacheExtra"] as? [String: Any],
+                      let pa  = pce["oPeik/9e8lQWMszEjbPzng"] as? [String: Any],
+                      (pa["ArtworkDeviceSubType"] as? Int) == subtype
+                else { return false }
+                return true
+            }
+            guard verified else {
                 print("[DI] POST-WRITE VERIFY FAILED — auto-restoring from backup")
                 if let bd = try? Data(contentsOf: backupURL),
-                   (try? bd.write(to: url, options: .atomic)) != nil {
+                   (try? writeBothPaths(bd)) != nil {
                     print("[DI] auto-restore succeeded")
                 } else {
                     print("[DI] auto-restore FAILED — restore manually")
