@@ -20,19 +20,27 @@ targets:
     deploymentTarget: "15.0"
 
     sources:
-      # Root sources — the legacy DynamicCow tree is excluded wholesale
+      # Root sources — legacy DynamicCow tree and git metadata excluded
       - path: .
         excludes:
+          # Git and CI metadata
+          - ".git/**"
+          - ".github/**"
+          - ".gitignore"
+          # Old DynamicCow sources — not compiled, replaced by Splork
           - "DynamicCow/**"
           - "DynamicCow.xcodeproj/**"
+          # Assets and previews
           - "Images/**"
-          - ".github/**"
+          # Build products
           - "build/**"
           - "Payload/**"
+          # Docs and config
           - "*.md"
           - "*.json"
           - "*.txt"
           - "*.yml"
+          - "*.sample"
           - "LICENSE*"
           - "README*"
 
@@ -81,3 +89,5 @@ targets:
         HEADER_SEARCH_PATHS:
           - "$(SRCROOT)"
           - "$(SRCROOT)/DynamicCow/Exploit"
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        SUPPORTS_MACCATALYST: "NO"
