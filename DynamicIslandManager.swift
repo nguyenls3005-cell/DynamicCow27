@@ -12,27 +12,9 @@ enum DIDeviceType: String, CaseIterable {
         case .iPhone18Pro: return "iPhone 18 Pro / Pro Max"
         }
     }
-
-    var subtype: Int {
-        switch self {
-        case .iPhoneAir:   return 2736
-        case .iPhone18Pro: return 2662
-        }
-    }
-
-    var canvasWidth: Int {
-        switch self {
-        case .iPhoneAir:   return 1260
-        case .iPhone18Pro: return 1320
-        }
-    }
-
-    var canvasHeight: Int {
-        switch self {
-        case .iPhoneAir:   return 2736
-        case .iPhone18Pro: return 2868
-        }
-    }
+    var subtype: Int { self == .iPhoneAir ? 2736 : 2662 }
+    var canvasWidth: Int { self == .iPhoneAir ? 1260 : 1320 }
+    var canvasHeight: Int { self == .iPhoneAir ? 2736 : 2868 }
 }
 
 final class DynamicIslandManager: ObservableObject {
@@ -78,13 +60,13 @@ final class DynamicIslandManager: ObservableObject {
         return obj
     }
 
-    /// Direct path plus the symlinked App Group path. Extension can be scoped
-    /// to either — writes and reads try both.
+    /// Symlink path first — extension is scoped there. Direct path is fallback.
     private func mgCandidatePaths() -> [String] {
-        var paths = [mgPath]
+        var paths: [String] = []
         if let sym = SandboxManager.groupCachesPlistPath(), sym != mgPath {
             paths.append(sym)
         }
+        paths.append(mgPath)
         return paths
     }
 
@@ -116,11 +98,10 @@ final class DynamicIslandManager: ObservableObject {
                   parsed["CacheExtra"] != nil
             else {
                 throw NSError(domain: "DI", code: 11,
-                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt is not a valid plist — refusing to back up"])
+                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt not a valid plist"])
             }
 
             try currentData.write(to: backupURL, options: .atomic)
-
             var url = backupURL
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
@@ -151,16 +132,12 @@ final class DynamicIslandManager: ObservableObject {
               parsed["CacheExtra"] != nil
         else {
             return .failure(NSError(domain: "DI", code: 2,
-                                    userInfo: [NSLocalizedDescriptionKey: "backup is corrupt — refusing to restore"]))
+                                    userInfo: [NSLocalizedDescriptionKey: "backup is corrupt"]))
         }
         do {
             guard SandboxManager.grantMobileGestalt() else {
                 throw NSError(domain: "DI", code: 14,
                               userInfo: [NSLocalizedDescriptionKey: "cannot grant MobileGestalt cache access for restore"])
-            }
-            guard SandboxManager.mobileGestaltWritable() else {
-                throw NSError(domain: "DI", code: 17,
-                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt directory is read-only — worse_query symlink failed"])
             }
             try writeBothPaths(backupData)
             guard mgCandidatePaths().contains(where: { readValidPlist(at: $0) != nil }) else {
@@ -188,7 +165,7 @@ final class DynamicIslandManager: ObservableObject {
         } else {
             guard readValidPlist(at: backupURL.path) != nil else {
                 return .failure(NSError(domain: "DI", code: 4,
-                                        userInfo: [NSLocalizedDescriptionKey: "existing backup is invalid — refusing to write"]))
+                                        userInfo: [NSLocalizedDescriptionKey: "existing backup is invalid"]))
             }
         }
 
@@ -214,7 +191,7 @@ final class DynamicIslandManager: ObservableObject {
         }
         guard hasBackup(), readValidPlist(at: backupURL.path) != nil else {
             return .failure(NSError(domain: "DI", code: 5,
-                                    userInfo: [NSLocalizedDescriptionKey: "no valid backup — refusing to disable"]))
+                                    userInfo: [NSLocalizedDescriptionKey: "no valid backup"]))
         }
 
         if case .failure(let e) = restoreBackup() { return .failure(e) }
@@ -228,6 +205,9 @@ final class DynamicIslandManager: ObservableObject {
         } catch {
             print("[DI] iokit cleanup failed (continuing): \(error.localizedDescription)")
         }
+
+        // Restore symlink now that we're done with MobileGestalt.
+        SandboxManager.releaseMobileGestalt()
 
         DispatchQueue.main.async {
             self.isEnabled = false
@@ -254,19 +234,18 @@ final class DynamicIslandManager: ObservableObject {
             }
         }
         throw lastError ?? NSError(domain: "DI", code: 18,
-                                   userInfo: [NSLocalizedDescriptionKey: "write failed on all candidate paths"])
+                                   userInfo: [NSLocalizedDescriptionKey: "write failed on all paths"])
     }
 
     private func writeSubtype(_ subtype: Int) -> Result<Void, Error> {
         do {
             guard SandboxManager.grantMobileGestalt() else {
                 throw NSError(domain: "DI", code: 15,
-                              userInfo: [NSLocalizedDescriptionKey: "cannot grant MobileGestalt cache access for write"])
+                              userInfo: [NSLocalizedDescriptionKey: "cannot grant MobileGestalt cache access"])
             }
             guard SandboxManager.mobileGestaltWritable() else {
                 throw NSError(domain: "DI", code: 16,
-                              userInfo: [NSLocalizedDescriptionKey:
-                                "MobileGestalt directory is read-only — worse_query symlink did not yield write"])
+                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt read-only after grant"])
             }
 
             var data: Data?
@@ -282,7 +261,7 @@ final class DynamicIslandManager: ObservableObject {
                   let cacheExtra = plist["CacheExtra"] as? NSMutableDictionary
             else {
                 throw NSError(domain: "DI", code: 20,
-                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt unreadable or malformed"])
+                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt unreadable"])
             }
 
             let artwork: NSMutableDictionary
@@ -304,11 +283,11 @@ final class DynamicIslandManager: ObservableObject {
                   (checkArtwork["ArtworkDeviceSubType"] as? Int) == subtype
             else {
                 throw NSError(domain: "DI", code: 21,
-                              userInfo: [NSLocalizedDescriptionKey: "in-memory validation failed — refusing to write"])
+                              userInfo: [NSLocalizedDescriptionKey: "in-memory validation failed"])
             }
 
             try writeBothPaths(newData)
-            print("[DI] MobileGestalt subtype → \(subtype) (\(newData.count) B written)")
+            print("[DI] MobileGestalt subtype → \(subtype) (\(newData.count) B)")
 
             let verified = mgCandidatePaths().contains { path -> Bool in
                 guard let post = readValidPlist(at: path),
@@ -324,10 +303,10 @@ final class DynamicIslandManager: ObservableObject {
                    (try? writeBothPaths(bd)) != nil {
                     print("[DI] auto-restore succeeded")
                 } else {
-                    print("[DI] auto-restore FAILED — restore manually")
+                    print("[DI] auto-restore FAILED")
                 }
                 throw NSError(domain: "DI", code: 22,
-                              userInfo: [NSLocalizedDescriptionKey: "post-write validation failed; restored from backup"])
+                              userInfo: [NSLocalizedDescriptionKey: "post-write validation failed"])
             }
             return .success(())
         } catch {
@@ -355,7 +334,7 @@ final class DynamicIslandManager: ObservableObject {
             else {
                 try? FileManager.default.removeItem(at: url)
                 throw NSError(domain: "DI", code: 30,
-                              userInfo: [NSLocalizedDescriptionKey: "iokit plist validation failed — removed"])
+                              userInfo: [NSLocalizedDescriptionKey: "iokit validation failed — removed"])
             }
             print("[DI] iokit \(type.canvasWidth)x\(type.canvasHeight) → \(iokitName)")
             return .success(())

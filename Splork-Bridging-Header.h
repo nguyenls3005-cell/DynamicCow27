@@ -1,4 +1,5 @@
 #import "Hotd0gShim.h"
 #import "worse_query.h"
 #import "pathleak.h"
+#import "SplorkGrant.h"
 #import "DynamicCow/Exploit/helpers.h"
