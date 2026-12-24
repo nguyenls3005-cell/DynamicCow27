@@ -59,7 +59,7 @@ targets:
     info:
       path: SplorkInfo.plist
       properties:
-        CFBundleDisplayName: Splork
+        CFBundleDisplayName: DynamicCow
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         UILaunchScreen: {}
@@ -79,7 +79,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cc.forcequit.splork
-        PRODUCT_NAME: Splork
+        PRODUCT_NAME: DynamicCow
         SWIFT_OBJC_BRIDGING_HEADER: "Splork-Bridging-Header.h"
         CODE_SIGN_ENTITLEMENTS: "Splork.entitlements"
         TARGETED_DEVICE_FAMILY: "1,2"

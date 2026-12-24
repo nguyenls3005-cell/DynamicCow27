@@ -270,9 +270,12 @@ final class DynamicIslandManager: ObservableObject {
 
         if case .failure(let e) = writeSubtype(type.subtype) { return .failure(e) }
 
-        // Only write IOKit (resolution / status-bar fix) when the toggle is OFF
+        // Only write IOKit (resolution / status-bar fix) when the toggle is OFF.
+        // Preferences is often ungrantable on current hotd0g — soft-fail so subtype still applies.
         if !dontFixStatusBar {
-            if case .failure(let e) = writeIOKit(type) { return .failure(e) }
+            if case .failure(let e) = writeIOKit(type) {
+                print("[DI] IOKit write failed (continuing with subtype only): \(e.localizedDescription)")
+            }
         } else {
             print("[DI] skip IOKit — Don't fix status bar is ON (subtype only)")
         }
@@ -404,7 +407,28 @@ final class DynamicIslandManager: ObservableObject {
 
     private func writeIOKit(_ type: DIDeviceType) -> Result<Void, Error> {
         do {
-            try SandboxManager.grantDirectory(iokitDir)
+            // Try Preferences dir, then parent Library (Samae-style)
+            var granted = false
+            let candidates = [
+                iokitDir,
+                "/private/var/mobile/Library",
+                "/private/var/mobile",
+            ]
+            for dir in candidates {
+                do {
+                    try SandboxManager.grantDirectory(dir)
+                    granted = true
+                    print("[DI] granted for IOKit via \(dir)")
+                    break
+                } catch {
+                    print("[DI] grant failed for \(dir): \(error.localizedDescription)")
+                }
+            }
+            guard granted else {
+                throw NSError(domain: "DI", code: 29,
+                              userInfo: [NSLocalizedDescriptionKey: "cannot grant sandbox access for Preferences (tried parents)"])
+            }
+
             let dict: [String: Any] = [
                 "canvas_width":  type.canvasWidth,
                 "canvas_height": type.canvasHeight,

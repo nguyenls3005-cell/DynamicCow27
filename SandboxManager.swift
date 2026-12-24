@@ -194,6 +194,7 @@ struct SandboxManager {
         }
 
         if let r = hd_grant(path), (r["ok"] as? Bool) == true {
+            // Prefer writable; still accept if ok flag is true
             print("[grant] \(path) → hd_grant bookmark ok")
             return true
         }
@@ -201,11 +202,10 @@ struct SandboxManager {
             print("[grant] \(path) → hd_fid_grant ok")
             return true
         }
-        if path.hasPrefix("/private/var/mobile/Media") {
-            if let r = hd_photos_grant(path), (r["ok"] as? Bool) == true {
-                print("[grant] \(path) → hd_photos_grant ok")
-                return true
-            }
+        // Photos route works for more than just Media on some builds
+        if let r = hd_photos_grant(path), (r["ok"] as? Bool) == true {
+            print("[grant] \(path) → hd_photos_grant ok")
+            return true
         }
         return false
     }
@@ -221,6 +221,13 @@ struct SandboxManager {
     static func grantDirectory(_ dir: String) throws {
         guard currentExploit() != .splork else { throw SandboxError.splorkNotLinked }
         if tryExact(dir) { return }
+        // Walk up a couple of parents (Preferences → Library → mobile)
+        var parent = (dir as NSString).deletingLastPathComponent
+        for _ in 0..<3 {
+            if parent.isEmpty || parent == "/" || parent == dir { break }
+            if tryExact(parent) { return }
+            parent = (parent as NSString).deletingLastPathComponent
+        }
         throw SandboxError.grantFailed(dir)
     }
 }

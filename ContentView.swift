@@ -75,7 +75,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .navigationTitle("Splork")
+            .navigationTitle("DynamicCow")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

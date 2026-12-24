@@ -63,7 +63,7 @@ struct SettingsView: View {
                 Text(activeExploit).foregroundStyle(.secondary)
             }
             if SandboxManager.currentExploit() == .splork {
-                Text("Build > 24C5037i (27.3 beta 1). Splork is not linked into this tree — every DI and grant action fails until it is.")
+                Text("Build > 24C5037i (27.3 beta 1). The splork exploit path is not linked in this tree — every DI and grant action fails until it is.")
                     .font(.footnote).foregroundStyle(.orange)
             }
         } header: {
