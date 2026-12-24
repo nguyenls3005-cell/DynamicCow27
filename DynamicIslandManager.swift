@@ -41,8 +41,6 @@ final class DynamicIslandManager: ObservableObject {
     @Published var deviceType: DIDeviceType =
         DIDeviceType(rawValue: UserDefaults.standard.string(forKey: "di_device") ?? "") ?? .iPhoneAir
 
-    // MARK: - paths
-
     private let mgCachesDir = "/private/var/containers/Shared/SystemGroup/"
         + "systemgroup.com.apple.mobilegestaltcache/Library/Caches"
     private var mgPath: String { mgCachesDir + "/com.apple.MobileGestalt.plist" }
@@ -55,8 +53,6 @@ final class DynamicIslandManager: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return docs.appendingPathComponent("MobileGestalt.backup")
     }
-
-    // MARK: - state queries
 
     func hasBackup() -> Bool {
         FileManager.default.fileExists(atPath: backupURL.path)
@@ -81,10 +77,6 @@ final class DynamicIslandManager: ObservableObject {
         return obj
     }
 
-    // MARK: - backup / restore
-
-    /// First-write-wins by default. `overwrite: true` only used by the manual
-    /// "Backup now" button in Settings.
     @discardableResult
     func backup(overwrite: Bool = false) -> Result<String, Error> {
         if hasBackup() && !overwrite {
@@ -147,16 +139,12 @@ final class DynamicIslandManager: ObservableObject {
         }
     }
 
-    // MARK: - enable / disable
-
-    /// Enable = auto-backup (first time only) → write subtype → write iokit → respring.
     @discardableResult
     func enable(_ type: DIDeviceType) -> Result<Void, Error> {
         guard SandboxManager.currentExploit() != .splork else {
             return .failure(SandboxError.splorkNotLinked)
         }
 
-        // 1. First-time backup. Never overwrites. Validate existing otherwise.
         if !hasBackup() {
             if case .failure(let e) = backup(overwrite: false) { return .failure(e) }
         } else {
@@ -166,10 +154,7 @@ final class DynamicIslandManager: ObservableObject {
             }
         }
 
-        // 2. Write MobileGestalt subtype (atomic + validate before and after).
         if case .failure(let e) = writeSubtype(type.subtype) { return .failure(e) }
-
-        // 3. Write iokit canvas plist (atomic + validate after).
         if case .failure(let e) = writeIOKit(type) { return .failure(e) }
 
         DispatchQueue.main.async {
@@ -184,8 +169,6 @@ final class DynamicIslandManager: ObservableObject {
         return .success(())
     }
 
-    /// Disable = restore from backup → remove iokit plist → respring.
-    /// Refuses if no valid backup exists — we cannot know the original state.
     @discardableResult
     func disable() -> Result<Void, Error> {
         guard SandboxManager.currentExploit() != .splork else {
@@ -218,8 +201,6 @@ final class DynamicIslandManager: ObservableObject {
         return .success(())
     }
 
-    // MARK: - internals
-
     private func writeSubtype(_ subtype: Int) -> Result<Void, Error> {
         do {
             try SandboxManager.grantDirectory(mgCachesDir)
@@ -245,7 +226,6 @@ final class DynamicIslandManager: ObservableObject {
             artwork["ArtworkDeviceSubType"] = subtype
             plist["CacheExtra"] = cacheExtra
 
-            // Serialize + validate BEFORE touching disk.
             let newData = try PropertyListSerialization.data(
                 fromPropertyList: plist, format: .binary, options: 0)
             guard let check = try? PropertyListSerialization.propertyList(
@@ -261,7 +241,6 @@ final class DynamicIslandManager: ObservableObject {
             try newData.write(to: url, options: .atomic)
             print("[DI] MobileGestalt subtype → \(subtype) (\(newData.count) B written)")
 
-            // Post-write verify. Auto-restore from backup on failure.
             guard let post = readValidPlist(at: mgPath),
                   let postCacheExtra = post["CacheExtra"] as? [String: Any],
                   let postArtwork = postCacheExtra["oPeik/9e8lQWMszEjbPzng"] as? [String: Any],

@@ -20,6 +20,7 @@ targets:
     deploymentTarget: "15.0"
 
     sources:
+      # Root sources — the legacy DynamicCow tree is excluded wholesale
       - path: .
         excludes:
           - "DynamicCow/**"
@@ -34,7 +35,18 @@ targets:
           - "*.yml"
           - "LICENSE*"
           - "README*"
-          - "Preview Content/**"
+
+      # Exploit helpers — kept in place under DynamicCow/Exploit
+      - path: DynamicCow/Exploit
+        includes:
+          - "helpers.h"
+          - "helpers.m"
+
+      # Swift extensions — kept in place under DynamicCow/Extensions
+      - path: DynamicCow/Extensions
+        includes:
+          - "Alert++.swift"
+          - "MachineName.swift"
 
     info:
       path: SplorkInfo.plist
@@ -66,3 +78,6 @@ targets:
         ENABLE_BITCODE: "NO"
         ONLY_ACTIVE_ARCH: "NO"
         ARCHS: "arm64"
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)"
+          - "$(SRCROOT)/DynamicCow/Exploit"

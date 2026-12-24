@@ -79,7 +79,6 @@ struct ContentView: View {
             }
             .navigationTitle("Splork")
             .toolbar {
-
                 NavigationLink {
                     SettingsView()
                 } label: {

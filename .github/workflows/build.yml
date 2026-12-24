@@ -49,9 +49,10 @@ jobs:
             Hotd0gShim.h Hotd0gShim.m \
             worse_query.h worse_query.m \
             pathleak.h pathleak.m \
-            Extensions/Alert++.swift \
-            Extensions/MachineName.swift \
-            Exploit/helpers.h Exploit/helpers.m ; do
+            DynamicCow/Extensions/Alert++.swift \
+            DynamicCow/Extensions/MachineName.swift \
+            DynamicCow/Exploit/helpers.h \
+            DynamicCow/Exploit/helpers.m ; do
             [ -f "$f" ] || MISSING="$MISSING $f"
           done
           if [ -n "$MISSING" ]; then

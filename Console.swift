@@ -1,8 +1,6 @@
 import Foundation
 import Combine
 
-/// Singleton stdout capture. Started once at app launch — every print() from
-/// Swift or fprintf(stdout, ...) from ObjC lands here and in the log view.
 final class Console: ObservableObject {
     static let shared = Console()
 

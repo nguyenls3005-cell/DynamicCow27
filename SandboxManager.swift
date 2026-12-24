@@ -19,7 +19,6 @@ enum SandboxError: Error, LocalizedError {
 }
 
 struct SandboxManager {
-    /// Must match the App Group identifier in Splork.entitlements.
     static let appGroup = "group.cc.forcequit.splork"
 
     static func currentBuild() -> String {
@@ -33,19 +32,13 @@ struct SandboxManager {
         return ""
     }
 
-    /// 27.3 beta 1 = 24C5037i. At or below → hotd0g + worse_query. Above → splork.
     static func currentExploit() -> ExploitKind {
         let b = currentBuild()
         guard !b.isEmpty else { return .unknown }
         return b <= "24C5037i" ? .hotd0gWorse : .splork
     }
 
-    // MARK: - grant routes
-
     private static func tryExact(_ path: String) -> Bool {
-        // worse_query always queries the App Group's Library/Caches (part 3),
-        // so the iOS 26 alt_flags quirk applies to the App Group container query
-        // regardless of what the target path is.
         let alt = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
 
         if worse_query(path, appGroup, alt, false) > 0 {
@@ -69,7 +62,6 @@ struct SandboxManager {
         return false
     }
 
-    /// Grant a path. Exact first, then the parent directory.
     static func grant(_ path: String) throws {
         guard currentExploit() != .splork else { throw SandboxError.splorkNotLinked }
         if tryExact(path) { return }
@@ -78,9 +70,6 @@ struct SandboxManager {
         throw SandboxError.grantFailed(path)
     }
 
-    /// Grant a directory explicitly. Needed for atomic writes — `.atomic`
-    /// creates a temp file in the same directory, so a file-only grant is not
-    /// enough; the directory itself must be scoped.
     static func grantDirectory(_ dir: String) throws {
         guard currentExploit() != .splork else { throw SandboxError.splorkNotLinked }
         if tryExact(dir) { return }
