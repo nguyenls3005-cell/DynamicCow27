@@ -2,19 +2,93 @@ import Foundation
 import Combine
 import UIKit
 
-enum DIDeviceType: String, CaseIterable {
-    case iPhoneAir   = "iPhoneAir"
-    case iPhone18Pro = "iPhone18Pro"
+enum DIDeviceType: String, CaseIterable, Identifiable {
+    // Primary Dynamic Island layouts (kept as-is)
+    case iPhoneAir      = "iPhoneAir"
+    case iPhone18Pro    = "iPhone18Pro"
+
+    // Other subtypes
+    case iPhone14Pro    = "iPhone14Pro"
+    case iPhone14ProMax = "iPhone14ProMax"
+    case iPhone15Pro    = "iPhone15Pro"
+    case iPhone15ProMax = "iPhone15ProMax"
+    case iPhone16Pro    = "iPhone16Pro"
+    case iPhone16ProMax = "iPhone16ProMax"
+    case iPhone17Pro    = "iPhone17Pro"
+    case iPhone17ProMax = "iPhone17ProMax"
+
+    var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .iPhoneAir:   return "iPhone Air"
-        case .iPhone18Pro: return "iPhone 18 Pro / Pro Max"
+        case .iPhoneAir:      return "iPhone Air"
+        case .iPhone18Pro:    return "iPhone 18 Pro / Pro Max"
+        case .iPhone14Pro:    return "iPhone 14 Pro"
+        case .iPhone14ProMax: return "iPhone 14 Pro Max"
+        case .iPhone15Pro:    return "iPhone 15 Pro"
+        case .iPhone15ProMax: return "iPhone 15 Pro Max"
+        case .iPhone16Pro:    return "iPhone 16 Pro"
+        case .iPhone16ProMax: return "iPhone 16 Pro Max"
+        case .iPhone17Pro:    return "iPhone 17 Pro"
+        case .iPhone17ProMax: return "iPhone 17 Pro Max"
         }
     }
-    var subtype: Int { self == .iPhoneAir ? 2736 : 2662 }
-    var canvasWidth: Int { self == .iPhoneAir ? 1260 : 1320 }
-    var canvasHeight: Int { self == .iPhoneAir ? 2736 : 2868 }
+
+    /// ArtworkDeviceSubType key written into MobileGestalt
+    var subtype: Int {
+        switch self {
+        case .iPhoneAir:      return 2736
+        case .iPhone18Pro:    return 2662
+        case .iPhone14Pro:    return 2556
+        case .iPhone14ProMax: return 2796
+        case .iPhone15Pro:    return 2556
+        case .iPhone15ProMax: return 2796
+        case .iPhone16Pro:    return 2622
+        case .iPhone16ProMax: return 2868
+        case .iPhone17Pro:    return 2622
+        case .iPhone17ProMax: return 2868
+        }
+    }
+
+    var canvasWidth: Int {
+        switch self {
+        case .iPhoneAir:      return 1260
+        case .iPhone18Pro:    return 1320
+        case .iPhone14Pro:    return 1179
+        case .iPhone14ProMax: return 1290
+        case .iPhone15Pro:    return 1179
+        case .iPhone15ProMax: return 1290
+        case .iPhone16Pro:    return 1206
+        case .iPhone16ProMax: return 1320
+        case .iPhone17Pro:    return 1206
+        case .iPhone17ProMax: return 1320
+        }
+    }
+
+    var canvasHeight: Int {
+        switch self {
+        case .iPhoneAir:      return 2736
+        case .iPhone18Pro:    return 2868
+        case .iPhone14Pro:    return 2556
+        case .iPhone14ProMax: return 2796
+        case .iPhone15Pro:    return 2556
+        case .iPhone15ProMax: return 2796
+        case .iPhone16Pro:    return 2622
+        case .iPhone16ProMax: return 2868
+        case .iPhone17Pro:    return 2622
+        case .iPhone17ProMax: return 2868
+        }
+    }
+
+    var isPrimary: Bool {
+        self == .iPhoneAir || self == .iPhone18Pro
+    }
+
+    static var primaryCases: [DIDeviceType] { [.iPhoneAir, .iPhone18Pro] }
+    static var otherCases: [DIDeviceType] {
+        [.iPhone14Pro, .iPhone14ProMax, .iPhone15Pro, .iPhone15ProMax,
+         .iPhone16Pro, .iPhone16ProMax, .iPhone17Pro, .iPhone17ProMax]
+    }
 }
 
 final class DynamicIslandManager: ObservableObject {
@@ -23,6 +97,11 @@ final class DynamicIslandManager: ObservableObject {
     @Published var isEnabled: Bool = UserDefaults.standard.bool(forKey: "di_enabled")
     @Published var deviceType: DIDeviceType =
         DIDeviceType(rawValue: UserDefaults.standard.string(forKey: "di_device") ?? "") ?? .iPhoneAir
+
+    /// When true, only write ArtworkDeviceSubType to MobileGestalt.
+    /// Does NOT write the IOKit canvas plist (no resolution / status-bar fix).
+    /// Default is false → fix status bar (write iokit).
+    @Published var dontFixStatusBar: Bool = UserDefaults.standard.bool(forKey: "di_dont_fix_statusbar")
 
     private let mgCachesDir = "/private/var/containers/Shared/SystemGroup/"
         + "systemgroup.com.apple.mobilegestaltcache/Library/Caches"
@@ -49,6 +128,12 @@ final class DynamicIslandManager: ObservableObject {
         else { return "no backup" }
         let f = DateFormatter(); f.dateFormat = "MMM d, HH:mm"
         return "\(size) B · \(f.string(from: date))"
+    }
+
+    func setDontFixStatusBar(_ value: Bool) {
+        dontFixStatusBar = value
+        UserDefaults.standard.set(value, forKey: "di_dont_fix_statusbar")
+        UserDefaults.standard.synchronize()
     }
 
     private func readValidPlist(at path: String) -> [String: Any]? {
@@ -120,24 +205,38 @@ final class DynamicIslandManager: ObservableObject {
         }
     }
 
+    private func writeBothPaths(_ data: Data) throws {
+        guard SandboxManager.grantMobileGestalt() else {
+            throw NSError(domain: "DI", code: 13,
+                          userInfo: [NSLocalizedDescriptionKey: "cannot grant MobileGestalt cache access"])
+        }
+        var wrote = false
+        for path in mgCandidatePaths() {
+            do {
+                try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+                wrote = true
+                print("[DI] wrote \(data.count) B → \(path)")
+            } catch {
+                print("[DI] write failed for \(path): \(error.localizedDescription)")
+            }
+        }
+        guard wrote else {
+            throw NSError(domain: "DI", code: 14,
+                          userInfo: [NSLocalizedDescriptionKey: "could not write MobileGestalt to any path"])
+        }
+    }
+
     @discardableResult
     func restoreBackup() -> Result<Void, Error> {
-        guard hasBackup() else {
-            return .failure(NSError(domain: "DI", code: 1,
-                                    userInfo: [NSLocalizedDescriptionKey: "no backup file"]))
-        }
-        guard let backupData = try? Data(contentsOf: backupURL),
-              let parsed = try? PropertyListSerialization.propertyList(
-                from: backupData, options: [], format: nil) as? [String: Any],
-              parsed["CacheExtra"] != nil
-        else {
-            return .failure(NSError(domain: "DI", code: 2,
-                                    userInfo: [NSLocalizedDescriptionKey: "backup is corrupt"]))
-        }
         do {
-            guard SandboxManager.grantMobileGestalt() else {
-                throw NSError(domain: "DI", code: 14,
-                              userInfo: [NSLocalizedDescriptionKey: "cannot grant MobileGestalt cache access for restore"])
+            guard hasBackup() else {
+                throw NSError(domain: "DI", code: 2,
+                              userInfo: [NSLocalizedDescriptionKey: "no backup to restore"])
+            }
+            let backupData = try Data(contentsOf: backupURL)
+            guard readValidPlist(at: backupURL.path) != nil else {
+                throw NSError(domain: "DI", code: 3,
+                              userInfo: [NSLocalizedDescriptionKey: "backup is not a valid MobileGestalt plist"])
             }
             try writeBothPaths(backupData)
             guard mgCandidatePaths().contains(where: { readValidPlist(at: $0) != nil }) else {
@@ -170,7 +269,13 @@ final class DynamicIslandManager: ObservableObject {
         }
 
         if case .failure(let e) = writeSubtype(type.subtype) { return .failure(e) }
-        if case .failure(let e) = writeIOKit(type) { return .failure(e) }
+
+        // Only write IOKit (resolution / status-bar fix) when the toggle is OFF
+        if !dontFixStatusBar {
+            if case .failure(let e) = writeIOKit(type) { return .failure(e) }
+        } else {
+            print("[DI] skip IOKit — Don't fix status bar is ON (subtype only)")
+        }
 
         DispatchQueue.main.async {
             self.isEnabled = true
@@ -178,8 +283,9 @@ final class DynamicIslandManager: ObservableObject {
             UserDefaults.standard.set(true, forKey: "di_enabled")
             UserDefaults.standard.set(type.rawValue, forKey: "di_device")
             UserDefaults.standard.synchronize()
-            print("[DI] enabled: \(type.label) — subtype \(type.subtype), canvas \(type.canvasWidth)x\(type.canvasHeight)")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { respringBackboard() }
+            let mode = self.dontFixStatusBar ? "subtype-only" : "subtype+iokit"
+            print("[DI] enabled: \(type.label) — subtype \(type.subtype), canvas \(type.canvasWidth)x\(type.canvasHeight) [\(mode)]")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { NeoRespring.perform() }
         }
         return .success(())
     }
@@ -214,85 +320,67 @@ final class DynamicIslandManager: ObservableObject {
             UserDefaults.standard.set(false, forKey: "di_enabled")
             UserDefaults.standard.synchronize()
             print("[DI] disabled")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { respringBackboard() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { NeoRespring.perform() }
         }
         return .success(())
     }
 
-    // MARK: - internals
-
-    private func writeBothPaths(_ data: Data) throws {
-        var lastError: Error?
-        for path in mgCandidatePaths() {
-            do {
-                try data.write(to: URL(fileURLWithPath: path), options: .atomic)
-                print("[DI] wrote MobileGestalt via \(path == mgPath ? "direct" : "symlink") path")
-                return
-            } catch {
-                lastError = error
-                print("[DI] write refused at \(path == mgPath ? "direct" : "symlink") path: \(error.localizedDescription)")
-            }
-        }
-        throw lastError ?? NSError(domain: "DI", code: 18,
-                                   userInfo: [NSLocalizedDescriptionKey: "write failed on all paths"])
-    }
+    // MARK: - writers
 
     private func writeSubtype(_ subtype: Int) -> Result<Void, Error> {
         do {
             guard SandboxManager.grantMobileGestalt() else {
-                throw NSError(domain: "DI", code: 15,
+                throw NSError(domain: "DI", code: 13,
                               userInfo: [NSLocalizedDescriptionKey: "cannot grant MobileGestalt cache access"])
-            }
-            guard SandboxManager.mobileGestaltWritable() else {
-                throw NSError(domain: "DI", code: 16,
-                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt read-only after grant"])
             }
 
             var data: Data?
+            var sourcePath: String?
             for path in mgCandidatePaths() {
                 if let d = try? Data(contentsOf: URL(fileURLWithPath: path)), !d.isEmpty {
-                    data = d; break
+                    data = d; sourcePath = path; break
                 }
             }
-            guard let currentData = data,
-                  let plist = try? PropertyListSerialization.propertyList(
-                    from: currentData, options: .mutableContainersAndLeaves, format: nil
-                  ) as? NSMutableDictionary,
-                  let cacheExtra = plist["CacheExtra"] as? NSMutableDictionary
-            else {
+            guard let currentData = data else {
                 throw NSError(domain: "DI", code: 20,
-                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt unreadable"])
+                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt unreadable for subtype write"])
             }
 
-            let artwork: NSMutableDictionary
-            if let existing = cacheExtra["oPeik/9e8lQWMszEjbPzng"] as? NSMutableDictionary {
-                artwork = existing
-            } else {
-                artwork = NSMutableDictionary()
-                cacheExtra["oPeik/9e8lQWMszEjbPzng"] = artwork
-            }
-            artwork["ArtworkDeviceSubType"] = subtype
-            plist["CacheExtra"] = cacheExtra
-
-            let newData = try PropertyListSerialization.data(
-                fromPropertyList: plist, format: .binary, options: 0)
-            guard let check = try? PropertyListSerialization.propertyList(
-                    from: newData, options: [], format: nil) as? [String: Any],
-                  let checkCacheExtra = check["CacheExtra"] as? [String: Any],
-                  let checkArtwork = checkCacheExtra["oPeik/9e8lQWMszEjbPzng"] as? [String: Any],
-                  (checkArtwork["ArtworkDeviceSubType"] as? Int) == subtype
+            guard var root = try PropertyListSerialization.propertyList(
+                    from: currentData, options: [.mutableContainers], format: nil) as? [String: Any],
+                  var cacheExtra = root["CacheExtra"] as? [String: Any]
             else {
                 throw NSError(domain: "DI", code: 21,
-                              userInfo: [NSLocalizedDescriptionKey: "in-memory validation failed"])
+                              userInfo: [NSLocalizedDescriptionKey: "MobileGestalt missing CacheExtra"])
             }
 
+            // Key for ArtworkDeviceSubType nested under product-attributes dict
+            let productKey = "oPeik/9e8lQWMszEjbPzng"
+            var artwork = (cacheExtra[productKey] as? [String: Any]) ?? [:]
+            artwork["ArtworkDeviceSubType"] = subtype
+            cacheExtra[productKey] = artwork
+            root["CacheExtra"] = cacheExtra
+
+            let newData = try PropertyListSerialization.data(
+                fromPropertyList: root, format: .binary, options: 0)
             try writeBothPaths(newData)
+
+            // Sanity: the value we just wrote is present
+            guard let checkRoot = readValidPlist(at: sourcePath ?? mgPath),
+                  let checkExtra = checkRoot["CacheExtra"] as? [String: Any],
+                  let checkArtwork = checkExtra[productKey] as? [String: Any],
+                  (checkArtwork["ArtworkDeviceSubType"] as? Int) == subtype
+            else {
+                throw NSError(domain: "DI", code: 22,
+                              userInfo: [NSLocalizedDescriptionKey: "post-write local check failed"])
+            }
+
             print("[DI] MobileGestalt subtype → \(subtype) (\(newData.count) B)")
 
             let verified = mgCandidatePaths().contains { path -> Bool in
                 guard let post = readValidPlist(at: path),
                       let pce = post["CacheExtra"] as? [String: Any],
-                      let pa  = pce["oPeik/9e8lQWMszEjbPzng"] as? [String: Any],
+                      let pa  = pce[productKey] as? [String: Any],
                       (pa["ArtworkDeviceSubType"] as? Int) == subtype
                 else { return false }
                 return true

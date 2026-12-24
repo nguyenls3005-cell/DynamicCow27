@@ -101,7 +101,7 @@ struct SettingsView: View {
                         case .success:
                             print("[util] restore ok")
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                                respringBackboard()
+                                NeoRespring.perform()
                             }
                         case .failure(let e):
                             print("[util] restore: \(e.localizedDescription)")
@@ -173,8 +173,8 @@ struct SettingsView: View {
                 showIdentityAlert = true
             }
 
-            Button("Respring") {
-                respringBackboard()
+            Button("Neospring") {
+                NeoRespring.perform()
             }
         } header: {
             Text("Utilities")

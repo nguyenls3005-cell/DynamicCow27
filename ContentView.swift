@@ -5,14 +5,13 @@ struct ContentView: View {
     @ObservedObject private var di = DynamicIslandManager.shared
 
     @State private var isDoing: Bool = false
-    @State private var checkedAir: Bool = false
-    @State private var checkedPro: Bool = false
+    @State private var selected: DIDeviceType? = nil
 
     var body: some View {
         NavigationView {
             VStack {
 
-                AppearanceCellView(checkedAir: $checkedAir, checkedPro: $checkedPro)
+                AppearanceCellView(selected: $selected)
                     .disabled(di.isEnabled)
                     .disabled(isDoing)
                     .opacity(di.isEnabled ? 0.8 : 1)
@@ -35,7 +34,7 @@ struct ContentView: View {
                             }
                         }
                     } else {
-                        let target: DIDeviceType = checkedPro ? .iPhone18Pro : .iPhoneAir
+                        guard let target = selected else { return }
                         withAnimation { isDoing = true }
                         DispatchQueue.global().async {
                             let res = di.enable(target)
@@ -62,9 +61,9 @@ struct ContentView: View {
                         }
                 }
                 .padding()
-                .disabled(!(checkedAir || checkedPro))
+                .disabled(di.isEnabled ? false : selected == nil)
                 .disabled(isDoing)
-                .opacity(checkedAir || checkedPro ? 1 : 0.8)
+                .opacity((di.isEnabled || selected != nil) ? 1 : 0.8)
                 .opacity(isDoing ? 0.8 : 1)
 
             }
@@ -72,8 +71,7 @@ struct ContentView: View {
             .onAppear {
                 if di.isEnabled {
                     withAnimation {
-                        checkedAir = (di.deviceType == .iPhoneAir)
-                        checkedPro = (di.deviceType == .iPhone18Pro)
+                        selected = di.deviceType
                     }
                 }
             }
@@ -98,12 +96,11 @@ struct ContentView: View {
                             .font(.title2)
                             .animation(.spring(), value: di.isEnabled)
                     } else {
-                        ProgressView().tint(.white)
+                        ProgressView()
                     }
                 }
             }
         }
         .navigationViewStyle(.stack)
-        .tint(.white)
     }
 }
