@@ -159,7 +159,7 @@ struct SettingsView: View {
             }
 
             Button("Show app identity") {
-                let r = hd_identity() as? [AnyHashable: Any] ?? [:]
+                let r: [AnyHashable: Any] = hd_identity() ?? [:]
                 identityText = """
                 bundle: \(r["bundleID"] ?? "?")
                 os: \(r["os"] ?? "?")

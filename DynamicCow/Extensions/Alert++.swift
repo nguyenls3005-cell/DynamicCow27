@@ -1,14 +1,3 @@
-//
-//  Alert++.swift
-//  Evyrest
-//
-//  Created by exerhythm on 14.12.2022.
-//
-
-// MARK: cause *THEY SUCK* in SwiftUI :trollface:
-
-// Thanks to sourcelocation (got this from ResSet16)
-
 import UIKit
 
 var currentUIAlertController: UIAlertController?
@@ -19,6 +8,7 @@ extension UIApplication {
             currentUIAlertController?.dismiss(animated: animated)
         }
     }
+
     func alert(title: String = "Error", body: String, animated: Bool = true, withButton: Bool = true) {
         DispatchQueue.main.async {
             currentUIAlertController = UIAlertController(title: title, message: body, preferredStyle: .alert)
@@ -26,6 +16,7 @@ extension UIApplication {
             self.present(alert: currentUIAlertController!)
         }
     }
+
     func confirmAlert(title: String = "Error", body: String, onOK: @escaping () -> (), noCancel: Bool = false) {
         DispatchQueue.main.async {
             currentUIAlertController = UIAlertController(title: title, message: body, preferredStyle: .alert)
@@ -38,21 +29,26 @@ extension UIApplication {
             self.present(alert: currentUIAlertController!)
         }
     }
+
     func change(title: String = "Error", body: String) {
         DispatchQueue.main.async {
             currentUIAlertController?.title = title
             currentUIAlertController?.message = body
         }
     }
-    
+
     func present(alert: UIAlertController) {
-        if var topController = self.windows[0].rootViewController {
-            while let presentedViewController = topController.presentedViewController {
-                topController = presentedViewController
-            }
-            
-            topController.present(alert, animated: true)
-            // topController should now be your topmost view controller
+        let scenes = UIApplication.shared.connectedScenes
+        let windowScene = scenes.first { $0.activationState == .foregroundActive } as? UIWindowScene
+            ?? scenes.compactMap { $0 as? UIWindowScene }.first
+
+        var topController = windowScene?.windows.first(where: { $0.isKeyWindow })?.rootViewController
+            ?? windowScene?.windows.first?.rootViewController
+
+        while let presented = topController?.presentedViewController {
+            topController = presented
         }
+
+        topController?.present(alert, animated: true)
     }
 }

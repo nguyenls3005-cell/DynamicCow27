@@ -46,16 +46,16 @@ struct SandboxManager {
             print("[grant] \(path) → worse_query ok")
             return true
         }
-        if let r = hd_grant(path) as? [AnyHashable: Any], (r["ok"] as? Bool) == true {
+        if let r = hd_grant(path), (r["ok"] as? Bool) == true {
             print("[grant] \(path) → hd_grant bookmark ok")
             return true
         }
-        if let r = hd_fid_grant(path) as? [AnyHashable: Any], (r["ok"] as? Bool) == true {
+        if let r = hd_fid_grant(path), (r["ok"] as? Bool) == true {
             print("[grant] \(path) → hd_fid_grant ok")
             return true
         }
         if path.hasPrefix("/private/var/mobile/Media") {
-            if let r = hd_photos_grant(path) as? [AnyHashable: Any], (r["ok"] as? Bool) == true {
+            if let r = hd_photos_grant(path), (r["ok"] as? Bool) == true {
                 print("[grant] \(path) → hd_photos_grant ok")
                 return true
             }

@@ -97,7 +97,12 @@ final class DynamicIslandManager: ObservableObject {
                               userInfo: [NSLocalizedDescriptionKey: "MobileGestalt is not a valid plist — refusing to back up"])
             }
             try data.write(to: backupURL, options: .atomic)
-            try? backupURL.setResourceValue(true, forKey: .isExcludedFromBackupKey)
+
+            var url = backupURL
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? url.setResourceValues(values)
+
             guard readValidPlist(at: backupURL.path) != nil else {
                 try? FileManager.default.removeItem(at: backupURL)
                 throw NSError(domain: "DI", code: 12,
