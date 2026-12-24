@@ -22,9 +22,6 @@ enum SandboxError: Error, LocalizedError {
 struct SandboxManager {
     static let appGroup = "group.cc.forcequit.splork"
 
-    // Cached state — once MobileGestalt Caches has been granted in this
-    // process, subsequent calls return immediately. Extensions live for the
-    // whole process lifetime, so the cache never goes stale.
     private static var mgGranted = false
     private static let mgLock = NSLock()
 
@@ -50,21 +47,36 @@ struct SandboxManager {
         return b <= "24C5037i" ? .hotd0gWorse : .splork
     }
 
-    // MARK: - MobileGestalt grant (symlink route)
+    // MARK: - write test
 
-    /// Grant access to MobileGestalt's Caches directory.
+    /// Actual write test — access(W_OK) can lie about sandbox state, so we
+    /// create and delete a temp file in the directory instead.
+    private static func canWrite(dir: String) -> Bool {
+        let probe = dir + "/.splork_probe_\(UUID().uuidString)"
+        let ok = FileManager.default.createFile(atPath: probe, contents: Data())
+        if ok {
+            try? FileManager.default.removeItem(atPath: probe)
+        }
+        return ok
+    }
+
+    // MARK: - MobileGestalt grant
+
+    /// Grant read-write access to the MobileGestalt Caches directory.
     ///
-    /// Route:
-    ///  1. worse_query symlink: replaces `<appGroup>/Library/Caches` with a
-    ///     symlink pointing to `mgCachesDir`, then queries containermanagerd
-    ///     for the group's part 3. The daemon resolves the symlink and issues
-    ///     a token for the real target path.
-    ///  2. hd_grant (hotd0g bookmark) — independent route, doesn't rely on
-    ///     containermanagerd.
-    ///  3. hd_fid_grant (LocalStorage fid=<inode>) — covers paths the sandbox
-    ///     hides from stat.
-    ///  4. access() verify — sometimes a route succeeds but its reply doesn't
-    ///     carry `ok: true`; the extension is already active in-process.
+    /// `worse_query` is the only route that yields a **read-write** extension:
+    /// it swaps `<appGroup>/Library/Caches` for a symlink pointing at the
+    /// SystemGroup Caches path, then queries containermanagerd for the group's
+    /// part 3. The daemon resolves the symlink and issues a read-write token
+    /// for the resolved target.
+    ///
+    /// `create_dir: true` skips worse_query's own lstat pre-check — the target
+    /// is not stat-able before we hold an extension, so that check would always
+    /// bounce with -255. The daemon does the resolution itself; the symlink is
+    /// enough.
+    ///
+    /// VoiceShortcuts (hd_grant) and LocalStorage (hd_fid_grant) both fall back
+    /// to read-only extensions — useful for backup, useless for write.
     static func grantMobileGestalt() -> Bool {
         guard currentExploit() != .splork else {
             print("[grant] MobileGestalt: splork not linked")
@@ -74,40 +86,43 @@ struct SandboxManager {
         mgLock.lock()
         defer { mgLock.unlock() }
 
-        if mgGranted {
-            return true
-        }
+        if mgGranted { return true }
 
-        // 1. worse_query symlink. alt_flags only on iOS 26 — App Group
-        //    container queries need the alternate flag bit there.
         let altFlags = ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26
-        let h = worse_query(mgCachesDir, appGroup, altFlags, false)
+
+        // Route 1 — worse_query symlink with create_dir=true.
+        // This is the only route that yields read-write for SystemGroup paths.
+        let h = worse_query(mgCachesDir, appGroup, altFlags, true)
         if h > 0 {
-            print("[grant] MobileGestalt via worse_query symlink (handle \(h))")
+            let writable = canWrite(dir: mgCachesDir)
+            print("[grant] MobileGestalt via worse_query symlink (handle \(h), writable=\(writable))")
             mgGranted = true
             return true
         }
         print("[grant] worse_query symlink returned \(h)")
 
-        // 2. hotd0g bookmark
+        // Route 2 — VoiceShortcuts bookmark (read-only, but still useful).
         if let r = hd_grant(mgCachesDir), (r["ok"] as? Bool) == true {
-            print("[grant] MobileGestalt via hd_grant bookmark")
+            let writable = canWrite(dir: mgCachesDir)
+            print("[grant] MobileGestalt via hd_grant bookmark (writable=\(writable))")
             mgGranted = true
             return true
         }
         print("[grant] hd_grant bookmark failed")
 
-        // 3. fid namespace
+        // Route 3 — LocalStorage fid.
         if let r = hd_fid_grant(mgCachesDir), (r["ok"] as? Bool) == true {
-            print("[grant] MobileGestalt via hd_fid_grant")
+            let writable = canWrite(dir: mgCachesDir)
+            print("[grant] MobileGestalt via hd_fid_grant (writable=\(writable))")
             mgGranted = true
             return true
         }
         print("[grant] hd_fid_grant failed")
 
-        // 4. Verify — token may have landed despite a route reporting failure.
+        // Route 4 — verify any access.
         if access(mgCachesDir, R_OK) == 0 || access(mgPlistPath, R_OK) == 0 {
-            print("[grant] MobileGestalt accessible via access() despite failed routes")
+            let writable = canWrite(dir: mgCachesDir)
+            print("[grant] MobileGestalt accessible via access() (writable=\(writable))")
             mgGranted = true
             return true
         }
@@ -116,12 +131,14 @@ struct SandboxManager {
         return false
     }
 
+    /// True if the directory can actually be written to right now.
+    static func mobileGestaltWritable() -> Bool {
+        return canWrite(dir: mgCachesDir)
+    }
+
     // MARK: - generic grant
 
     private static func tryExact(_ path: String) -> Bool {
-        // MobileGestalt Caches has its own route — symlink trick is the only
-        // reliable path because containermanagerd rejects direct queries for
-        // SystemGroup containers.
         if path.contains("systemgroup.com.apple.mobilegestaltcache") {
             return grantMobileGestalt()
         }
