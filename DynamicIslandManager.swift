@@ -78,9 +78,8 @@ final class DynamicIslandManager: ObservableObject {
         return obj
     }
 
-    /// Paths that can reach the MobileGestalt plist. Both resolve to the same
-    /// inode when the symlink is in place, but the sandbox extension may be
-    /// scoped to only one — read/write must try both.
+    /// Direct path plus the symlinked App Group path. Extension can be scoped
+    /// to either — writes and reads try both.
     private func mgCandidatePaths() -> [String] {
         var paths = [mgPath]
         if let sym = SandboxManager.groupCachesPlistPath(), sym != mgPath {
@@ -242,7 +241,6 @@ final class DynamicIslandManager: ObservableObject {
 
     // MARK: - internals
 
-    /// Write plist via every candidate path. Extension may be scoped to one.
     private func writeBothPaths(_ data: Data) throws {
         var lastError: Error?
         for path in mgCandidatePaths() {
@@ -312,7 +310,6 @@ final class DynamicIslandManager: ObservableObject {
             try writeBothPaths(newData)
             print("[DI] MobileGestalt subtype → \(subtype) (\(newData.count) B written)")
 
-            // Post-write verify from whichever path is readable now.
             let verified = mgCandidatePaths().contains { path -> Bool in
                 guard let post = readValidPlist(at: path),
                       let pce = post["CacheExtra"] as? [String: Any],
