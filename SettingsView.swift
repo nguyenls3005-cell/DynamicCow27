@@ -15,43 +15,51 @@ struct SettingsView: View {
     @State private var identityText = ""
 
     var body: some View {
-        NavigationStack {
-            List {
-                versionSection
-                buildSection
-                backupSection
-                escapeSection
-                utilitiesSection
-                logSection
-            }
-            .navigationTitle("Settings")
-            .onAppear {
-                buildInfo = SandboxManager.currentBuild()
-                activeExploit = SandboxManager.currentExploit().rawValue
-                version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"
-            }
-            .alert("App Identity", isPresented: $showIdentityAlert) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(identityText)
-            }
+        List {
+            versionSection
+            buildSection
+            backupSection
+            escapeSection
+            utilitiesSection
+            logSection
+        }
+        .navigationTitle("Settings")
+        .onAppear {
+            buildInfo = SandboxManager.currentBuild()
+            activeExploit = SandboxManager.currentExploit().rawValue
+            version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"
+        }
+        .alert("App Identity", isPresented: $showIdentityAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(identityText)
         }
     }
 
     private var versionSection: some View {
-        Section("General") {
+        Section {
             HStack {
                 Text("Version")
                 Spacer()
                 Text(version).foregroundStyle(.secondary)
             }
+        } header: {
+            Text("General")
         }
     }
 
     private var buildSection: some View {
         Section {
-            LabeledContent("Build", value: buildInfo.isEmpty ? "?" : buildInfo)
-            LabeledContent("Exploit", value: activeExploit)
+            HStack {
+                Text("Build")
+                Spacer()
+                Text(buildInfo.isEmpty ? "?" : buildInfo).foregroundStyle(.secondary)
+            }
+            HStack {
+                Text("Exploit")
+                Spacer()
+                Text(activeExploit).foregroundStyle(.secondary)
+            }
             if SandboxManager.currentExploit() == .splork {
                 Text("Build > 24C5037i (27.3 beta 1). Splork is not linked into this tree — every DI and grant action fails until it is.")
                     .font(.footnote).foregroundStyle(.orange)
@@ -65,7 +73,11 @@ struct SettingsView: View {
 
     private var backupSection: some View {
         Section {
-            LabeledContent("Backup", value: di.backupInfo())
+            HStack {
+                Text("Backup")
+                Spacer()
+                Text(di.backupInfo()).foregroundStyle(.secondary)
+            }
 
             Button("Backup MobileGestalt now (overwrite)") {
                 DispatchQueue.global().async {
@@ -179,7 +191,7 @@ struct SettingsView: View {
                         .id("bottom")
                 }
                 .frame(height: 260)
-                .onChange(of: console.output) { _, _ in
+                .onChange(of: console.output) { _ in
                     withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }

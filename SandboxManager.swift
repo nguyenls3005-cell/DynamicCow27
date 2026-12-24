@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 enum ExploitKind: String {
     case hotd0gWorse = "hotd0g + worse_query"

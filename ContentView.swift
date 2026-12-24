@@ -9,7 +9,7 @@ struct ContentView: View {
     @State private var checkedPro: Bool = false
 
     var body: some View {
-        NavigationStack {
+        NavigationView {
             VStack {
 
                 AppearanceCellView(checkedAir: $checkedAir, checkedPro: $checkedPro)
@@ -78,26 +78,32 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Splork")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                NavigationLink {
-                    SettingsView()
-                } label: {
-                    Image(systemName: "gear")
-                        .foregroundColor(.white)
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Image(systemName: "gear")
+                            .foregroundColor(.white)
+                    }
+                    .disabled(isDoing)
+                    .opacity(isDoing ? 0.8 : 1)
                 }
-                .disabled(isDoing)
-                .opacity(isDoing ? 0.8 : 1)
-
-                if !isDoing {
-                    Image(systemName: di.isEnabled ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundColor(di.isEnabled ? .green : .red)
-                        .font(.title2)
-                        .animation(.spring(), value: di.isEnabled)
-                } else {
-                    ProgressView().tint(.white)
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if !isDoing {
+                        Image(systemName: di.isEnabled ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundColor(di.isEnabled ? .green : .red)
+                            .font(.title2)
+                            .animation(.spring(), value: di.isEnabled)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
                 }
             }
-        }.tint(.white)
+        }
+        .navigationViewStyle(.stack)
+        .tint(.white)
     }
 }

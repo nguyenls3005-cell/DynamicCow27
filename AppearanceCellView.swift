@@ -65,6 +65,5 @@ struct AppearanceCellView: View {
         }
         .listStyle(.insetGrouped)
         .listRowSeparator(.hidden)
-        .scrollDisabled(true)
     }
 }
